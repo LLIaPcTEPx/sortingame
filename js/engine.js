@@ -72,6 +72,7 @@ export class Run {
     this.events++;
     switch (type) {
       case EV.COMPARE:
+        this.ops++;
         this.hi = i === j ? [i] : [i, j];
         break;
       case EV.SWAP:
@@ -90,9 +91,11 @@ export class Run {
         break;
       case EV.MARK:
         this.doneMask[i] = 1;
+        this.hi = [i];
         break;
       case EV.MARKRANGE:
         for (let k = i; k <= j; k++) this.doneMask[k] = 1;
+        this.hi = [i, j];
         break;
       default:
         break;

@@ -267,7 +267,8 @@ export function sampleGradient(stops, t) {
   const prep = prepareStops(stops);
   if (!prep) return [255, 255, 255];
   const rgb = samplePrepared(prep, clamp(Number(t) || 0, 0, 1));
-  return rgb.map((x) => clamp(Math.round(x), 0, 255));
+  // `|| 0` also turns -0 and NaN into a plain 0
+  return rgb.map((x) => clamp(Math.round(x) || 0, 0, 255));
 }
 
 /** Hex colour of the gradient at `t`. */

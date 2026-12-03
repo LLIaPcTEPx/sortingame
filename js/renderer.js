@@ -11,8 +11,9 @@ import { geometryFor, getShape } from './shapes.js';
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
-const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
+export const FONT =
+  'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+export const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
 
 /** Five backgrounds (all free). `fg` is the highlight colour, `dim` the opacity of unfinished elements. */
 export const BACKGROUNDS = [
@@ -101,14 +102,17 @@ export function paintBackground(ctx, w, h, bg) {
 /* bloom                                                               */
 /* ------------------------------------------------------------------ */
 
-const scratch = new Map();
+/** Scratch canvases, one set per target canvas. */
+const scratch = new WeakMap();
 
-function scratchCanvas(createCanvas, name, w, h) {
-  let c = scratch.get(name);
+function scratchCanvas(owner, createCanvas, name, w, h) {
+  let set = scratch.get(owner);
+  if (!set) scratch.set(owner, (set = new Map()));
+  let c = set.get(name);
   if (!c) {
     c = createCanvas(w, h);
     if (!c) return null;
-    scratch.set(name, c);
+    set.set(name, c);
   }
   if (c.width !== w) c.width = w;
   if (c.height !== h) c.height = h;
@@ -126,53 +130,113 @@ function defaultCreateCanvas(w, h) {
   return null;
 }
 
+/** `getContext('2d')` options that keep a canvas in main memory. */
+export const CPU_CANVAS = { willReadFrequently: true };
+
+/** Like `defaultCreateCanvas`, but the canvas stays in main memory. */
+function createCpuCanvas(w, h) {
+  const c = defaultCreateCanvas(w, h);
+  // the first getContext call decides where the pixels live
+  if (c && typeof c.getContext === 'function') c.getContext('2d', CPU_CANVAS);
+  return c;
+}
+
+function defaultWebGLContext() {
+  if (typeof document === 'undefined' || !document.createElement) return null;
+  return document.createElement('canvas').getContext('webgl');
+}
+
+/**
+ * Whether the browser draws without a GPU (SwiftShader, llvmpipe, the Basic
+ * Render Driver…). There a canvas is "accelerated" by a software emulator that
+ * is far slower than plain CPU rasterisation: a frame of the stage takes
+ * hundreds of milliseconds on it and a few on a CPU-backed canvas. Without
+ * WebGL at all we play safe and assume the same.
+ *
+ * @param {() => (WebGLRenderingContext|null)} [makeContext]
+ */
+export function isSoftwareRenderer(makeContext = defaultWebGLContext) {
+  try {
+    const gl = makeContext();
+    if (!gl) return true;
+    const info = typeof gl.getExtension === 'function' ? gl.getExtension('WEBGL_debug_renderer_info') : null;
+    const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
+    const lose = typeof gl.getExtension === 'function' ? gl.getExtension('WEBGL_lose_context') : null;
+    if (lose) lose.loseContext();
+    return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+  } catch {
+    return false;
+  }
+}
+
+/** Replace the content of `dst` with a smoothed copy of `src`. */
+function copyCanvas(dst, src) {
+  const c = dst.getContext('2d');
+  c.globalAlpha = 1;
+  c.globalCompositeOperation = 'source-over';
+  c.clearRect(0, 0, dst.width, dst.height);
+  c.drawImage(src, 0, 0, dst.width, dst.height);
+}
+
+/**
+ * Soft glow around the scene.
+ *
+ * `ctx.filter = blur(…)` costs hundreds of milliseconds per megapixel on a
+ * software canvas (and on the CPU-backed canvas the video recorder reads), so
+ * the picture is blurred by resampling instead: it is drawn on a small canvas,
+ * halved a few times and scaled back up. Every halving and doubling widens the
+ * blur, so the size of the first copy and the depth of the chain set the
+ * radius — continuously, which keeps the Glow slider smooth.
+ *
+ * Measured against `blur(2σ)` on a 800×600 canvas, a chain that halves the
+ * picture `level` times in total blurs like σ ≈ √(2^level / 3.6 − ⅓).
+ */
 function bloom(ctx, w, h, dpr, draw, glow, bg, createCanvas) {
   const pw = Math.round(w * dpr);
   const ph = Math.round(h * dpr);
-  const scale = 0.5 * dpr;
-  const bw = Math.max(2, Math.round(pw * 0.5));
-  const bh = Math.max(2, Math.round(ph * 0.5));
-  const a = scratchCanvas(createCanvas, 'bloom', bw, bh);
-  if (!a) return;
-  const c = a.getContext('2d');
+  const sigma = ((3 + 20 * glow) * (Math.min(w, h) / 800) * dpr) / 2;
+  const level = clamp(0.5 * Math.log2(3.6 * (sigma * sigma + 1 / 3)), 0, 5);
+  const depth = Math.floor(level);
+  // the first copy holds half the picture, less a fractional step of the chain
+  const scale = 0.5 * dpr * 2 ** -(level - depth);
+  const bw = Math.max(2, Math.round((pw * scale) / dpr));
+  const bh = Math.max(2, Math.round((ph * scale) / dpr));
+  const owner = ctx.canvas || ctx;
+  const first = scratchCanvas(owner, createCanvas, 'bloom', bw, bh);
+  if (!first) return;
+  const c = first.getContext('2d');
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalAlpha = 1;
   c.globalCompositeOperation = 'source-over';
   c.clearRect(0, 0, bw, bh);
   c.setTransform(scale, 0, 0, scale, 0, 0);
   draw(c);
+  c.setTransform(1, 0, 0, 1, 0, 0);
 
-  let src = a;
-  const canFilter = 'filter' in ctx;
-  if (!canFilter) {
-    // no canvas filter: blur by resampling down and back up
-    const qw = Math.max(2, Math.round(bw / 4));
-    const qh = Math.max(2, Math.round(bh / 4));
-    const q = scratchCanvas(createCanvas, 'bloom-small', qw, qh);
-    if (q) {
-      const qc = q.getContext('2d');
-      qc.clearRect(0, 0, qw, qh);
-      qc.drawImage(a, 0, 0, qw, qh);
-      c.setTransform(1, 0, 0, 1, 0, 0);
-      c.clearRect(0, 0, bw, bh);
-      c.drawImage(q, 0, 0, bw, bh);
-    }
+  const chain = [first];
+  for (let i = 1; i <= depth; i++) {
+    const src = chain[i - 1];
+    const dst = scratchCanvas(
+      owner,
+      createCanvas,
+      `bloom-${i}`,
+      Math.max(2, Math.round(src.width / 2)),
+      Math.max(2, Math.round(src.height / 2)),
+    );
+    if (!dst) break;
+    copyCanvas(dst, src);
+    chain.push(dst);
   }
+  for (let i = chain.length - 1; i >= 1; i--) copyCanvas(chain[i - 1], chain[i]);
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = bg.light ? 'source-over' : 'lighter';
   ctx.globalAlpha = bg.light ? 0.2 + 0.5 * glow : 0.3 + 0.6 * glow;
-  if (canFilter) {
-    const px = ((3 + 20 * glow) * (Math.min(w, h) / 800) * dpr) / 1;
-    ctx.filter = `blur(${Math.max(1, px).toFixed(1)}px)`;
-  }
-  ctx.drawImage(src, 0, 0, pw, ph);
+  ctx.drawImage(first, 0, 0, pw, ph);
   ctx.restore();
 }
 
-/* ------------------------------------------------------------------ */
-/* labels                                                              */
 /* ------------------------------------------------------------------ */
 
 function drawLabels(ctx, w, h, labels, bg) {
@@ -205,30 +269,6 @@ function drawLabels(ctx, w, h, labels, bg) {
 /* scene                                                               */
 /* ------------------------------------------------------------------ */
 
-/**
- * Paint one frame.
- *
- * @param {CanvasRenderingContext2D} ctx
- * @param {number} w  width in CSS pixels
- * @param {number} h  height in CSS pixels
- * @param {object} view
- * @param {string} view.shape    shape id
- * @param {number} view.n        number of elements
- * @param {number[]} view.values current array
- * @param {string[]} view.css    colour per value (see `makeColors`)
- * @param {Uint8Array} view.done final-position mask
- * @param {Uint8Array} view.hiMask highlight mask
- * @param {object} view.bg       background (see `BACKGROUNDS`)
- * @param {number} [view.glow]   0..100
- * @param {number} [view.size]   20..200 (%)
- * @param {number} [view.angle]  rotation in radians
- * @param {object} [view.photo]  picture tiles
- * @param {object} [view.labels] `{ title, subtitle, lines }`
- * @param {object} [opts]
- * @param {number} [opts.dpr]            device pixel ratio of `ctx`
- * @param {boolean} [opts.background]    paint the background (default true)
- * @param {(w: number, h: number) => HTMLCanvasElement} [opts.createCanvas]
- */
 export function drawScene(ctx, w, h, view, opts = {}) {
   const bg = view.bg || BACKGROUNDS[0];
   const shape = getShape(view.shape);
@@ -265,10 +305,16 @@ export function drawScene(ctx, w, h, view, opts = {}) {
 
 /** A canvas that always paints the same scene (used for the live stage). */
 export class Renderer {
-  /** @param {HTMLCanvasElement} canvas */
-  constructor(canvas) {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {object} [opts]
+   * @param {boolean} [opts.software] the browser has no GPU: keep the canvas in main memory
+   */
+  constructor(canvas, opts = {}) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.software = !!opts.software;
+    this.ctx = canvas.getContext('2d', this.software ? CPU_CANVAS : undefined);
+    this.createCanvas = this.software ? createCpuCanvas : defaultCreateCanvas;
     this.w = 1;
     this.h = 1;
     this.dpr = 1;
@@ -288,6 +334,6 @@ export class Renderer {
   render(view) {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    drawScene(ctx, this.w, this.h, view, { dpr: this.dpr });
+    drawScene(ctx, this.w, this.h, view, { dpr: this.dpr, createCanvas: this.createCanvas });
   }
 }

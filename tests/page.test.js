@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import { STRINGS, LANGS } from '../js/i18n.js';
+
+const root = new URL('..', import.meta.url);
+const read = (file) => readFileSync(new URL(file, root), 'utf8');
+const html = read('index.html');
+const css = read('css/style.css');
+const app = read('js/app.js');
+
+const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+
+test('the page shell loads the stylesheet and the application module', () => {
+  assert.match(html, /<!doctype html>/i);
+  assert.match(html, /<html[^>]+lang="ru"/);
+  assert.match(html, /<meta[^>]+name="viewport"[^>]+width=device-width/);
+  assert.match(html, /<title>[^<]+<\/title>/);
+  assert.match(html, /<link[^>]+rel="stylesheet"[^>]+href="css\/style\.css"/);
+  assert.match(html, /<script[^>]+type="module"[^>]+src="js\/app\.js"/);
+  // module scripts do not run from file://, so the page says so
+  assert.match(html, /location\.protocol\s*===\s*'file:'/);
+  assert.match(html, /id="module-hint"[^>]*hidden/);
+});
+
+test('ids are unique and every element the script looks up exists', () => {
+  assert.equal(new Set(ids).size, ids.length, 'no duplicate ids');
+  const wanted = [...app.matchAll(/\$\$?\('#([A-Za-z0-9_-]+)'/g)].map((m) => m[1]);
+  assert.ok(wanted.length > 40, 'the script really uses the page');
+  for (const id of new Set(wanted)) assert.ok(ids.includes(id), `#${id} exists in index.html`);
+  // ids that the script builds from a template
+  for (const tab of ['look', 'data', 'sound', 'video']) assert.ok(ids.includes(`tab-${tab}`), `#tab-${tab}`);
+  for (const key of ['comparisons', 'swaps', 'writes', 'reads', 'ops', 'time']) {
+    assert.ok(ids.includes(`st-${key}`), `#st-${key}`);
+  }
+});
+
+test('every translated key used by the page or the script exists in both languages', () => {
+  const keys = new Set();
+  for (const m of html.matchAll(/data-i18n(?:-title)?="([^"]+)"/g)) keys.add(m[1]);
+  for (const m of app.matchAll(/\bt\('([A-Za-z0-9_]+)'/g)) keys.add(m[1]);
+  assert.ok(keys.size > 50);
+  for (const key of keys) {
+    for (const lang of LANGS) assert.ok(STRINGS[lang][key], `${lang}: ${key}`);
+  }
+});
+
+test('every class used in the page or built by the script is styled', () => {
+  const styled = new Set([...css.matchAll(/\.([A-Za-z][\w-]*)/g)].map((m) => m[1]));
+  const used = new Set();
+  const add = (list) => list.split(/\s+/).forEach((c) => c && used.add(c));
+  for (const m of html.matchAll(/\bclass="([^"]+)"/g)) add(m[1]);
+  for (const m of app.matchAll(/\bclass="([^"`]+)"/g)) add(m[1]);
+  for (const m of app.matchAll(/className\s*=\s*'([^']+)'/g)) add(m[1]);
+  for (const m of app.matchAll(/classList\.(?:add|remove|toggle|contains)\('([^']+)'/g)) used.add(m[1]);
+  assert.ok(used.size > 40);
+  for (const c of used) assert.ok(styled.has(c), `.${c} is styled`);
+});
+
+test('the stylesheet is responsive and keeps the stage inside the viewport', () => {
+  assert.match(css, /@media\s*\(max-width:\s*1180px\)/);
+  assert.match(css, /@media\s*\(max-width:\s*760px\)/);
+  assert.match(css, /@media\s*\(max-width:\s*520px\)/);
+  assert.match(css, /\.stage\s*\{[^}]*container-type:\s*inline-size/s);
+  assert.match(css, /box-sizing:\s*border-box/);
+  // the canvas never grows taller than the window
+  assert.match(css, /\.racer-canvas\s*\{[^}]*max-height:[^;}]*100vh/s);
+});

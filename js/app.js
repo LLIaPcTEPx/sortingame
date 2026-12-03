@@ -1,0 +1,1477 @@
+/**
+ * sortingame — application wiring: interface, playback loop, sound,
+ * custom gradient editor, battles, photo puzzle and video export.
+ *
+ * @module app
+ */
+
+import {
+  ALGORITHMS,
+  ALG_BY_ID,
+  CATEGORIES,
+  ORDERS,
+  makeValues,
+  getAlgorithm,
+  countOps,
+  evI,
+  evJ,
+} from './algorithms.js';
+import {
+  GRADIENT_PRESETS,
+  GRADIENT_BY_ID,
+  CUSTOM_ID,
+  normalizeStops,
+  randomGradient,
+  gradientCSS,
+  addStop,
+  removeStop,
+} from './gradients.js';
+import { SHAPES } from './shapes.js';
+import { Run, speedToOps, formatOps, formatTime, formatInt } from './engine.js';
+import { Sound, VOICES, createAudioContext } from './sound.js';
+import {
+  Renderer,
+  BACKGROUNDS,
+  FONT,
+  MONO,
+  getBackground,
+  makeColors,
+  paintBackground,
+  drawScene,
+  backgroundCSS,
+  isSoftwareRenderer,
+  CPU_CANVAS,
+} from './renderer.js';
+import { makeT, detectLang, orderName, localName } from './i18n.js';
+import { LIMITS, DURATIONS, toQuery, loadState, saveState } from './state.js';
+import { VideoRecorder, VIDEO_WIDTH, VIDEO_HEIGHT, shouldStopRecording } from './video.js';
+
+/* ------------------------------------------------------------------ */
+/* helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+const nowMs = () => performance.now();
+
+function safeStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Tiny DOM builder: `el('button', { className: 'chip', type: 'button' }, ['text'])`. */
+function el(tag, props = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === 'className') node.className = value;
+    else if (key === 'html') node.innerHTML = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key === 'dataset') Object.assign(node.dataset, value);
+    else if (key in node) node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  for (const child of [].concat(children)) {
+    if (child != null) node.append(child);
+  }
+  return node;
+}
+
+const svg = (body, attrs = '') => `<svg viewBox="0 0 24 24" aria-hidden="true" ${attrs}>${body}</svg>`;
+const STROKE = 'fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
+
+const ICONS = {
+  play: svg('<path d="M8 5.5v13l11-6.5z" fill="currentColor"/>'),
+  pause: svg('<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/>'),
+  close: svg('<path d="M5 5l14 14M19 5 5 19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>'),
+  trophy: svg(
+    '<path d="M7 4h10v4a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 3M17 6h3a3 3 0 0 1-3 3M12 13v4M8.5 20h7M9.5 17h5v3h-5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>',
+  ),
+  soundOn: svg(
+    '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  ),
+  soundOff: svg(
+    '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  ),
+};
+
+function spiralPath() {
+  const pts = [];
+  for (let k = 0; k <= 60; k++) {
+    const th = (k / 60) * Math.PI * 5;
+    const r = 1.4 + (k / 60) * 8.8;
+    pts.push(`${(12 + r * Math.cos(th)).toFixed(2)} ${(12 + r * Math.sin(th)).toFixed(2)}`);
+  }
+  return `M${pts.join('L')}`;
+}
+
+function dots(list, r) {
+  return list.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="currentColor"/>`).join('');
+}
+
+const SHAPE_ICONS = {
+  wheel: svg(
+    `<circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 3v6.5M12 14.5V21M3 12h6.5M14.5 12H21M5.6 5.6l4.6 4.6M13.8 13.8l4.6 4.6M18.4 5.6l-4.6 4.6M10.2 13.8l-4.6 4.6" ${STROKE}/>`,
+  ),
+  spiral: svg(`<path d="${spiralPath()}" ${STROKE}/>`),
+  bars: svg(
+    '<path d="M5 20v-6M10 20V6M15 20v-9M20 20V9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>',
+  ),
+  scatter: svg(dots([[6, 6], [12, 6], [18, 6], [6, 12], [12, 12], [18, 12], [6, 18], [12, 18], [18, 18]], 1.7)),
+  ring: svg(
+    dots(
+      Array.from({ length: 8 }, (_, k) => {
+        const a = (k / 8) * Math.PI * 2 - Math.PI / 2;
+        return [(12 + 7.6 * Math.cos(a)).toFixed(2), (12 + 7.6 * Math.sin(a)).toFixed(2)];
+      }),
+      1.9,
+    ),
+  ),
+  sunburst: svg(
+    `<circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="5.2" ${STROKE}/><circle cx="12" cy="12" r="8.8" ${STROKE}/><path d="M12 1.4v1.4M12 21.2v1.4M1.4 12h1.4M21.2 12h1.4" ${STROKE}/>`,
+  ),
+  tiles: svg(
+    `<rect x="4" y="4" width="7" height="7" rx="1.6" ${STROKE}/><rect x="13" y="4" width="7" height="7" rx="1.6" ${STROKE}/><rect x="4" y="13" width="7" height="7" rx="1.6" ${STROKE}/><rect x="13" y="13" width="7" height="7" rx="1.6" ${STROKE}/>`,
+  ),
+};
+
+/* ------------------------------------------------------------------ */
+/* state                                                               */
+/* ------------------------------------------------------------------ */
+
+const S = loadState(safeStorage(), location.search);
+let lang = S.lang || detectLang(navigator.language);
+let t = makeT(lang);
+
+let playing = false;
+/** Start playing automatically after the data is rebuilt. */
+let autoplay = true;
+let angle = 0;
+let colors = [];
+let colorsDirty = true;
+let needResize = false;
+const resizeObserver =
+  typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver(() => {
+        needResize = true;
+      })
+    : null;
+/** Bumped whenever something that is painted changes outside the runs. */
+let sceneVersion = 0;
+/** Key of the scene that is currently on the canvases. */
+let drawnKey = '';
+let acc = 0;
+let hudAt = 0;
+let saveTimer = 0;
+let toastTimer = 0;
+let lastFrame = nowMs();
+
+let photoSource = null;
+let photo = null;
+
+let audio = null;
+let sound = null;
+
+/** The browser has no GPU: canvases are then kept in main memory, which is much faster. */
+const SOFTWARE = isSoftwareRenderer();
+
+/** @type {Racer[]} */
+const racers = [];
+const video = { active: false, url: null, timer: 0 };
+
+const SWEEP_MS = 900;
+const N_MIN = LIMITS.n[0];
+const N_MAX = LIMITS.n[1];
+const QUICK_COUNTS = [8, 16, 32, 64, 128, 256, 512, 1024];
+const STAT_KEYS = ['comparisons', 'swaps', 'writes', 'reads', 'ops', 'time'];
+const RACER_STAT_KEYS = ['comparisons', 'swaps', 'writes', 'time'];
+
+const mainStats = {};
+
+const sliderToN = (x) => Math.round(N_MIN * Math.pow(N_MAX / N_MIN, clamp(x, 0, 1000) / 1000));
+const nToSlider = (n) => Math.round((1000 * Math.log(clamp(n, N_MIN, N_MAX) / N_MIN)) / Math.log(N_MAX / N_MIN));
+
+function stops() {
+  return S.gradient === CUSTOM_ID ? S.custom.stops : GRADIENT_BY_ID[S.gradient].stops;
+}
+
+function racerIds() {
+  return [S.alg, ...(S.battle ? S.rivals : [])];
+}
+
+/** Array size after the per-algorithm caps. */
+function effectiveN() {
+  let n = S.n;
+  for (const id of racerIds()) {
+    const cap = getAlgorithm(id).cap;
+    if (cap) n = Math.min(n, cap);
+  }
+  if (photoSource) {
+    // the picture is only complete on a square grid
+    const side = Math.max(2, Math.floor(Math.sqrt(n)));
+    n = side * side;
+  }
+  return n;
+}
+
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => saveState(safeStorage(), S), 150);
+}
+
+function toast(message) {
+  const node = $('#toast');
+  node.textContent = message;
+  node.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => node.classList.remove('show'), 2400);
+}
+
+/* ------------------------------------------------------------------ */
+/* panel rendering                                                     */
+/* ------------------------------------------------------------------ */
+
+function renderAlgorithms() {
+  const root = $('#alg-groups');
+  root.textContent = '';
+  for (const cat of CATEGORIES) {
+    const list = ALGORITHMS.filter((a) => a.cat === cat);
+    const chips = el('div', { className: 'chips' });
+    for (const alg of list) {
+      const name = localName(alg, lang);
+      chips.append(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `chip${alg.id === S.alg ? ' active' : ''}`,
+            title: `${name} — ${alg.complexity}\n${alg.desc[lang] || alg.desc.en}`,
+            dataset: { alg: alg.id },
+          },
+          [name],
+        ),
+      );
+    }
+    root.append(
+      el('section', { className: 'alg-group' }, [
+        el('h3', {}, [t(`cat_${cat}`), el('span', { className: 'count' }, [String(list.length)])]),
+        chips,
+      ]),
+    );
+  }
+}
+
+function renderShapes() {
+  const root = $('#shapes');
+  root.textContent = '';
+  for (const shape of SHAPES) {
+    root.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: `shape-btn${shape.id === S.shape ? ' active' : ''}`,
+          title: localName(shape, lang),
+          'aria-label': localName(shape, lang),
+          dataset: { shape: shape.id },
+        },
+        [el('span', { className: 'ico', html: SHAPE_ICONS[shape.id] }), el('span', {}, [localName(shape, lang)])],
+      ),
+    );
+  }
+}
+
+function renderGradients() {
+  const root = $('#gradients');
+  root.textContent = '';
+  const add = (id, name, css, extra = '') => {
+    root.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: `grad-btn${extra}${S.gradient === id ? ' active' : ''}`,
+          title: name,
+          'aria-label': name,
+          dataset: { grad: id },
+        },
+        [el('span', { className: 'grad-swatch', style: `background:${css}` }), el('span', { className: 'grad-name' }, [name])],
+      ),
+    );
+  };
+  for (const g of GRADIENT_PRESETS) add(g.id, localName(g, lang), gradientCSS(g.stops));
+  add(CUSTOM_ID, t('custom'), gradientCSS(S.custom.stops, { reverse: S.custom.reverse }), ' wide');
+  $('#custom-grad').hidden = S.gradient !== CUSTOM_ID;
+}
+
+function updateGradPreview() {
+  $('#grad-preview').style.background = gradientCSS(S.custom.stops, { reverse: S.custom.reverse });
+  const swatch = $('.grad-btn.wide .grad-swatch');
+  if (swatch) swatch.style.background = gradientCSS(S.custom.stops, { reverse: S.custom.reverse });
+}
+
+function renderStops() {
+  const root = $('#stops');
+  root.textContent = '';
+  S.custom.stops.forEach((stop, index) => {
+    const color = el('input', { type: 'color', value: stop.c, 'aria-label': t('stopColor') });
+    const pos = el('input', {
+      type: 'range',
+      min: '0',
+      max: '100',
+      step: '1',
+      value: String(Math.round(stop.p * 100)),
+      'aria-label': t('stopPos'),
+    });
+    const out = el('output', {}, [`${Math.round(stop.p * 100)}%`]);
+    const remove = el('button', {
+      type: 'button',
+      className: 'stop-remove',
+      title: t('removeStop'),
+      'aria-label': t('removeStop'),
+      html: ICONS.close,
+    });
+    remove.disabled = S.custom.stops.length <= 2;
+    color.addEventListener('input', () => {
+      S.custom.stops[index].c = color.value;
+      customChanged();
+    });
+    pos.addEventListener('input', () => {
+      S.custom.stops[index].p = Number(pos.value) / 100;
+      out.textContent = `${pos.value}%`;
+      customChanged();
+    });
+    remove.addEventListener('click', () => {
+      S.custom.stops = removeStop(S.custom.stops, index) || S.custom.stops;
+      renderStops();
+      customChanged();
+    });
+    root.append(el('div', { className: 'stop' }, [color, pos, out, remove]));
+  });
+  $('#btn-reverse').setAttribute('aria-pressed', S.custom.reverse ? 'true' : 'false');
+  updateGradPreview();
+}
+
+function customChanged() {
+  S.custom.stops = normalizeStops(S.custom.stops) || S.custom.stops;
+  colorsDirty = true;
+  updateGradPreview();
+  save();
+}
+
+function renderBackgrounds() {
+  const root = $('#backgrounds');
+  root.textContent = '';
+  for (const bg of BACKGROUNDS) {
+    root.append(
+      el('button', {
+        type: 'button',
+        className: `bg-btn${bg.id === S.bg ? ' active' : ''}`,
+        title: localName(bg, lang),
+        'aria-label': localName(bg, lang),
+        style: `background:${backgroundCSS(bg)}`,
+        dataset: { bg: bg.id },
+      }),
+    );
+  }
+}
+
+function chipList(root, items, activeId, dataKey) {
+  root.textContent = '';
+  for (const [id, name] of items) {
+    root.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: `chip${id === activeId ? ' active' : ''}`,
+          dataset: { [dataKey]: String(id) },
+        },
+        [name],
+      ),
+    );
+  }
+}
+
+const renderOrders = () =>
+  chipList($('#orders'), ORDERS.map((o) => [o, orderName(o, lang)]), S.order, 'order');
+const renderQuickCounts = () =>
+  chipList($('#quick-counts'), QUICK_COUNTS.map((n) => [n, String(n)]), S.n, 'n');
+const renderVoices = () =>
+  chipList($('#voices'), VOICES.map((v) => [v.id, localName(v, lang)]), S.voice, 'voice');
+const renderDurations = () =>
+  chipList(
+    $('#durations'),
+    DURATIONS.map((d) => [d, d ? t(`dur${d}`) : t('durFull')]),
+    S.videoDur,
+    'dur',
+  );
+
+/* ------------------------------------------------------------------ */
+/* racers                                                              */
+/* ------------------------------------------------------------------ */
+
+function makeStatEls(root, keys) {
+  const map = {};
+  for (const key of keys) {
+    const value = el('span', { className: 'stat-v' }, ['0']);
+    root.append(el('div', { className: 'stat' }, [value, el('span', { className: 'stat-k' }, [t(key)])]));
+    map[key] = value;
+  }
+  return map;
+}
+
+function fillAlgorithmSelect(select, selected) {
+  select.textContent = '';
+  for (const cat of CATEGORIES) {
+    const group = el('optgroup', { label: t(`cat_${cat}`) });
+    for (const alg of ALGORITHMS.filter((a) => a.cat === cat)) {
+      group.append(el('option', { value: alg.id }, [localName(alg, lang)]));
+    }
+    select.append(group);
+  }
+  select.value = selected;
+}
+
+function buildRacers() {
+  const wrap = $('#racers');
+  wrap.textContent = '';
+  racers.length = 0;
+  const ids = racerIds();
+  wrap.classList.toggle('solo', ids.length === 1);
+  wrap.dataset.count = String(ids.length);
+  $('#stage').classList.toggle('battle', ids.length > 1);
+
+  ids.forEach((id, index) => {
+    const canvas = el('canvas');
+    const select = el('select', { className: 'racer-alg', 'aria-label': t('racerAlgorithm') });
+    fillAlgorithmSelect(select, id);
+    select.addEventListener('change', () => {
+      if (index === 0) setAlgorithm(select.value);
+      else {
+        racers[index].algId = select.value;
+        S.rivals[index - 1] = select.value;
+        resetRuns();
+        save();
+      }
+    });
+    const complexity = el('span', { className: 'badge' }, [getAlgorithm(id).complexity]);
+    const winText = el('span', {}, [t('winner')]);
+    const win = el('span', { className: 'racer-win', hidden: true }, [
+      el('span', { className: 'ico', html: ICONS.trophy }),
+      winText,
+    ]);
+    const remove = el('button', {
+      type: 'button',
+      className: 'racer-remove',
+      title: t('removeRival'),
+      'aria-label': t('removeRival'),
+      html: ICONS.close,
+    });
+    remove.addEventListener('click', () => {
+      S.rivals.splice(index - 1, 1);
+      buildRacers();
+      updateRivalButton();
+      save();
+    });
+    const stats = el('div', { className: 'racer-stats' });
+    const box = el('div', { className: 'racer-canvas' }, [canvas]);
+    const card = el('article', { className: 'racer' }, [
+      el('div', { className: 'racer-head' }, [
+        el('span', { className: 'racer-num' }, [String(index + 1)]),
+        select,
+        complexity,
+        win,
+        remove,
+      ]),
+      box,
+      stats,
+    ]);
+    wrap.append(card);
+    if (resizeObserver) resizeObserver.observe(box);
+    racers.push({
+      index,
+      algId: id,
+      el: card,
+      canvas,
+      renderer: new Renderer(canvas, { software: SOFTWARE }),
+      run: null,
+      hiMask: new Uint8Array(0),
+      finishedAt: 0,
+      winner: false,
+      select,
+      complexity,
+      win,
+      winText,
+      remove,
+      stats,
+      statsEls: makeStatEls(stats, RACER_STAT_KEYS),
+    });
+  });
+  layoutCanvases();
+  resetRuns();
+}
+
+function relabelRacers() {
+  for (const r of racers) {
+    fillAlgorithmSelect(r.select, r.algId);
+    r.winText.textContent = t('winner');
+    r.remove.title = t('removeRival');
+    r.remove.setAttribute('aria-label', t('removeRival'));
+    r.select.setAttribute('aria-label', t('racerAlgorithm'));
+    r.stats.textContent = '';
+    r.statsEls = makeStatEls(r.stats, RACER_STAT_KEYS);
+  }
+}
+
+function layoutCanvases() {
+  const dpr = window.devicePixelRatio || 1;
+  for (const r of racers) {
+    const box = r.canvas.parentElement.getBoundingClientRect();
+    r.renderer.resize(box.width, box.height, dpr);
+  }
+  sceneVersion++;
+}
+
+function resetRuns() {
+  const n = effectiveN();
+  const values = makeValues(n, S.order);
+  for (const r of racers) {
+    r.run = new Run(r.algId, values);
+    r.hiMask = new Uint8Array(n);
+    r.finishedAt = 0;
+    r.winner = false;
+    r.el.classList.remove('won');
+    r.win.hidden = true;
+    r.select.value = r.algId;
+    r.complexity.textContent = r.run.alg.complexity;
+  }
+  if (photoSource) buildPhoto(n);
+  colorsDirty = true;
+  sceneVersion++;
+  acc = 0;
+  updateStageHead();
+  updateCapHint();
+  updateSliderOutputs();
+  updateHud(true);
+  if (autoplay) start();
+  else updatePlayButton();
+}
+
+/* ------------------------------------------------------------------ */
+/* stage text, HUD                                                     */
+/* ------------------------------------------------------------------ */
+
+function updateStageHead() {
+  const alg = getAlgorithm(S.alg);
+  $('#alg-title').textContent = localName(alg, lang);
+  $('#alg-desc').textContent = alg.desc[lang] || alg.desc.en;
+  $('#alg-complexity').textContent = alg.complexity;
+  $('#alg-own').hidden = alg.cat !== 'own';
+}
+
+function updateCapHint() {
+  const n = effectiveN();
+  const hint = $('#cap-hint');
+  hint.hidden = n >= S.n;
+  hint.textContent = photoSource ? t('photoSquare', { n }) : t('capped', { n });
+}
+
+function setStats(els, run) {
+  if (!run) return;
+  els.comparisons.textContent = formatInt(run.comparisons);
+  els.swaps.textContent = formatInt(run.swaps);
+  els.writes.textContent = formatInt(run.writes);
+  if (els.reads) els.reads.textContent = formatInt(run.reads);
+  if (els.ops) els.ops.textContent = formatInt(run.ops);
+  if (els.time) els.time.textContent = formatTime(run.elapsed);
+}
+
+function updateHud(force) {
+  const now = nowMs();
+  if (!force && now - hudAt < 100) return;
+  hudAt = now;
+  if (racers[0]) setStats(mainStats, racers[0].run);
+  for (const r of racers) setStats(r.statsEls, r.run);
+}
+
+function updatePlayButton() {
+  const button = $('#btn-play');
+  button.innerHTML = playing ? ICONS.pause : ICONS.play;
+  const label = t(playing ? 'pause' : 'play');
+  button.title = label;
+  button.setAttribute('aria-label', label);
+}
+
+function updateSliderOutputs() {
+  const ops = speedToOps(S.speed);
+  $('#speed-out').textContent = Number.isFinite(ops) ? `${formatOps(ops)} ${t('opsPerSec')}` : t('maxSpeed');
+  $('#glow-out').textContent = `${S.glow}%`;
+  $('#size-out').textContent = `${S.size}%`;
+  $('#spin-out').textContent = `${S.spin}%`;
+  $('#volume-out').textContent = `${S.volume}%`;
+  $('#count-out').textContent = String(effectiveN());
+}
+
+function updateRivalButton() {
+  $('#btn-add-rival').hidden = !S.battle || S.rivals.length >= LIMITS.maxRivals;
+}
+
+/* ------------------------------------------------------------------ */
+/* playback                                                            */
+/* ------------------------------------------------------------------ */
+
+function start() {
+  playing = true;
+  autoplay = true;
+  lastFrame = nowMs();
+  updatePlayButton();
+}
+
+function stop() {
+  playing = false;
+  autoplay = false;
+  updatePlayButton();
+}
+
+function togglePlay() {
+  if (playing) stop();
+  else {
+    if (racers.length && racers.every((r) => r.run.finished)) resetRuns();
+    start();
+  }
+}
+
+function stepRun(r, count, budgetMs) {
+  const run = r.run;
+  const audible = soundRunning();
+  if (audible) sound.setPan(racers.length > 1 ? (r.index / (racers.length - 1)) * 1.2 - 0.6 : 0);
+  const started = nowMs();
+  let done = 0;
+  while (done < count) {
+    if (!run.step()) break;
+    done++;
+    if (audible) sound.event(run.hiType, run.values, evI(run.lastEvent), evJ(run.lastEvent));
+    if ((done & 63) === 0 && nowMs() - started > budgetMs) break;
+  }
+  return done;
+}
+
+function finishRacer(r, now) {
+  r.finishedAt = now;
+  if (racers.length > 1 && !racers.some((x) => x.winner)) {
+    r.winner = true;
+    r.el.classList.add('won');
+    r.win.hidden = false;
+  }
+}
+
+function advance(dt, now) {
+  const ops = speedToOps(S.speed);
+  let count;
+  if (Number.isFinite(ops)) {
+    acc += ops * dt;
+    count = Math.floor(acc);
+    acc -= count;
+  } else {
+    count = Infinity;
+  }
+  let active = false;
+  for (const r of racers) {
+    if (r.run.finished) continue;
+    active = true;
+    stepRun(r, count, 12);
+    r.run.elapsed += dt;
+    if (r.run.finished) finishRacer(r, now);
+  }
+  if (!active) {
+    playing = false;
+    updatePlayButton();
+  }
+}
+
+function stepOnce() {
+  stop();
+  const now = nowMs();
+  for (const r of racers) {
+    if (r.run.finished) continue;
+    stepRun(r, 1, 12);
+    if (r.run.finished) finishRacer(r, now);
+  }
+  updateHud(true);
+}
+
+function restart() {
+  resetRuns();
+}
+
+function shuffle() {
+  S.order = 'shuffle';
+  renderOrders();
+  resetRuns();
+  save();
+}
+
+function setAlgorithm(id) {
+  if (!ALG_BY_ID[id]) return;
+  S.alg = id;
+  if (racers[0]) racers[0].algId = id;
+  renderAlgorithms();
+  resetRuns();
+  save();
+}
+
+/* ------------------------------------------------------------------ */
+/* drawing                                                             */
+/* ------------------------------------------------------------------ */
+
+function refreshColors() {
+  if (!colorsDirty) return;
+  colorsDirty = false;
+  const n = racers.length ? racers[0].run.n : effectiveN();
+  colors = makeColors(stops(), n, S.gradient === CUSTOM_ID && S.custom.reverse, photo);
+  sceneVersion++;
+}
+
+/**
+ * Everything the picture depends on, as a string. While it stays the same the
+ * canvases are left alone, so an idle page does not keep the GPU busy.
+ */
+function sceneKey(now) {
+  let key = `${sceneVersion}|${S.shape}|${S.bg}|${S.glow}|${S.size}|${S.labels ? 1 : 0}|${lang}|${angle}`;
+  for (const r of racers) {
+    const run = r.run;
+    key += `|${r.algId}|${run.events}|${run.finished ? 1 : 0}`;
+    if (run.finished && r.finishedAt) {
+      // the finishing sweep moves across the picture (and stops at the end)
+      key += `|${Math.min(run.n, Math.floor(((now - r.finishedAt) / SWEEP_MS) * run.n))}`;
+    }
+  }
+  return key;
+}
+
+function statLines(run) {
+  return [
+    `${t('comparisons')}: ${formatInt(run.comparisons)}`,
+    `${t('swaps')}: ${formatInt(run.swaps)}`,
+    `${t('writes')}: ${formatInt(run.writes)}`,
+  ];
+}
+
+function labelsFor(r) {
+  const alg = r.run.alg;
+  return { title: localName(alg, lang), subtitle: alg.complexity, lines: statLines(r.run) };
+}
+
+function sceneFor(run, hiMask, css, racer = null) {
+  return {
+    shape: S.shape,
+    n: run.n,
+    values: run.values,
+    css,
+    done: run.doneMask,
+    hiMask,
+    bg: getBackground(S.bg),
+    glow: S.glow,
+    size: S.size,
+    angle,
+    photo: S.shape === 'tiles' ? photo : null,
+    labels: racer ? labelsFor(racer) : null,
+  };
+}
+
+function draw(now) {
+  refreshColors();
+  for (const r of racers) {
+    const run = r.run;
+    const n = run.n;
+    if (r.hiMask.length !== n) r.hiMask = new Uint8Array(n);
+    r.hiMask.fill(0);
+    for (const i of run.hi) if (i < n) r.hiMask[i] = 1;
+    if (run.finished && r.finishedAt) {
+      const k = Math.floor(((now - r.finishedAt) / SWEEP_MS) * n);
+      if (k >= 0 && k < n) for (let q = 0; q < 4 && k + q < n; q++) r.hiMask[k + q] = 1;
+    }
+    r.renderer.render(sceneFor(run, r.hiMask, colors, S.labels ? r : null));
+  }
+  drawnKey = sceneKey(now);
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = clamp((now - lastFrame) / 1000, 0, 0.1);
+  lastFrame = now;
+  if (video.active) {
+    recordFrame(now);
+    return;
+  }
+  if (needResize) {
+    needResize = false;
+    layoutCanvases();
+  }
+  if (playing) advance(dt, now);
+  if (S.spin > 0) angle += dt * (S.spin / 100) * (playing ? 1 : 0.25);
+  refreshColors();
+  if (sceneKey(now) !== drawnKey) draw(now);
+  updateHud(false);
+}
+
+/* ------------------------------------------------------------------ */
+/* sound                                                               */
+/* ------------------------------------------------------------------ */
+
+function ensureAudio() {
+  if (audio) return true;
+  audio = createAudioContext();
+  if (!audio) return false;
+  sound = new Sound(audio);
+  sound.setVoice(S.voice);
+  sound.setVolume(S.volume / 100);
+  audio.onstatechange = updateSoundButton;
+  return true;
+}
+
+function soundRunning() {
+  return !!(S.sound && audio && audio.state === 'running');
+}
+
+async function setSound(on) {
+  if (on) {
+    if (!ensureAudio()) {
+      S.sound = false;
+      toast(t('soundUnsupported'));
+      updateSoundButton();
+      return;
+    }
+    try {
+      await audio.resume();
+    } catch {
+      /* the browser wants a user gesture first */
+    }
+    S.sound = true;
+  } else {
+    S.sound = false;
+  }
+  updateSoundButton();
+  save();
+}
+
+function resumeAudio() {
+  if (S.sound && audio && audio.state !== 'running') {
+    audio.resume().then(updateSoundButton, () => {});
+  }
+}
+
+function updateSoundButton() {
+  const on = soundRunning();
+  const button = $('#btn-sound');
+  const label = t(on ? 'soundOn' : 'soundOff');
+  button.setAttribute('aria-pressed', on ? 'true' : 'false');
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  $('#sound-ico').innerHTML = on ? ICONS.soundOn : ICONS.soundOff;
+  $('#sound-label').textContent = label;
+  $('#sound-toggle').checked = S.sound;
+}
+
+/* ------------------------------------------------------------------ */
+/* photo puzzle                                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Cut the picture into `n` square pieces.
+ *
+ * @param {number} n
+ * @param {boolean} [cpu] keep the pieces in main memory (for the video canvas)
+ */
+function buildPhoto(n, cpu = SOFTWARE) {
+  if (!photoSource) {
+    photo = null;
+    return;
+  }
+  const cols = Math.ceil(Math.sqrt(n));
+  const rows = Math.ceil(n / cols);
+  const tw = 48;
+  const th = 48;
+  const canvas = document.createElement('canvas');
+  canvas.width = cols * tw;
+  canvas.height = rows * th;
+  const ctx = canvas.getContext('2d', cpu ? CPU_CANVAS : undefined);
+  const sw = photoSource.naturalWidth || photoSource.width || 1;
+  const sh = photoSource.naturalHeight || photoSource.height || 1;
+  const scale = Math.max(canvas.width / sw, canvas.height / sh);
+  const dw = sw * scale;
+  const dh = sh * scale;
+  ctx.drawImage(photoSource, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+
+  // The average colour of every piece comes from a copy with one pixel per
+  // piece: reading pixels back from the canvas itself would move it out of
+  // GPU memory, and then every tile drawn from it would need uploading again.
+  const probe = document.createElement('canvas');
+  probe.width = cols;
+  probe.height = rows;
+  const pctx = probe.getContext('2d', { willReadFrequently: true });
+  pctx.imageSmoothingEnabled = true;
+  pctx.imageSmoothingQuality = 'high';
+  pctx.drawImage(canvas, 0, 0, cols, rows);
+  const data = pctx.getImageData(0, 0, cols, rows).data;
+  const colorsOut = [];
+  for (let p = 0; p < cols * rows; p++) {
+    colorsOut.push(`rgb(${data[p * 4]},${data[p * 4 + 1]},${data[p * 4 + 2]})`);
+  }
+  photo = { canvas, cols, rows, tw, th, colors: colorsOut };
+}
+
+function loadPhoto(file) {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    photoSource = img;
+    S.shape = 'tiles';
+    renderShapes();
+    colorsDirty = true;
+    $('#btn-photo-clear').hidden = false;
+    // the count may have been rounded down to a square: start again with it
+    resetRuns();
+    URL.revokeObjectURL(url);
+  };
+  img.onerror = () => {
+    toast(t('photoError'));
+    URL.revokeObjectURL(url);
+  };
+  img.src = url;
+}
+
+function clearPhoto() {
+  photoSource = null;
+  photo = null;
+  colorsDirty = true;
+  $('#btn-photo-clear').hidden = true;
+  // the count goes back from the rounded square to the slider value
+  resetRuns();
+}
+
+/* ------------------------------------------------------------------ */
+/* video                                                               */
+/* ------------------------------------------------------------------ */
+
+function videoRegions(count) {
+  if (count === 1) return [[40, 430, 1000, 1000]];
+  if (count === 2) {
+    return [
+      [40, 330, 1000, 740],
+      [40, 1140, 1000, 740],
+    ];
+  }
+  return [
+    [40, 330, 490, 490],
+    [550, 330, 490, 490],
+    [40, 900, 490, 490],
+    [550, 900, 490, 490],
+  ];
+}
+
+/**
+ * A canvas that lives in main memory. The recorder has to read every frame
+ * back anyway, and a GPU-backed canvas needs a slow readback for each one
+ * (very slow when the browser renders in software).
+ */
+function createVideoCanvas(w, h) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext('2d', CPU_CANVAS);
+  return canvas;
+}
+
+function drawVideoFrame(v, elapsed) {
+  const { ctx, W, H, runs, bg, css } = v;
+  const single = runs.length === 1;
+  paintBackground(ctx, W, H, bg);
+
+  ctx.save();
+  ctx.fillStyle = bg.fg;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.globalAlpha = 0.96;
+  ctx.font = `800 84px ${FONT}`;
+  ctx.fillText(single ? localName(runs[0].alg, lang) : t('battle'), 60, 96);
+  ctx.globalAlpha = 0.7;
+  ctx.font = `600 38px ${FONT}`;
+  const sub = single ? runs[0].alg.complexity : runs.map((r) => localName(r.alg, lang)).join(' · ');
+  ctx.fillText(sub, 60, 212, W - 120);
+  ctx.restore();
+
+  const regions = videoRegions(runs.length);
+  runs.forEach((run, k) => {
+    const [x, y, w, h] = regions[k];
+    ctx.save();
+    ctx.translate(x, y);
+    drawScene(
+      ctx,
+      w,
+      h,
+      {
+        ...sceneFor(run, v.hiMasks[k], css, false),
+        labels: {
+          title: single ? '' : localName(run.alg, lang),
+          subtitle: single ? '' : run.alg.complexity,
+          lines: statLines(run),
+        },
+      },
+      { background: false, createCanvas: createVideoCanvas },
+    );
+    ctx.restore();
+  });
+
+  if (!single) {
+    ctx.save();
+    ctx.fillStyle = bg.fg;
+    ctx.textBaseline = 'top';
+    ctx.font = `600 34px ${MONO}`;
+    ctx.globalAlpha = 0.85;
+    runs.forEach((run, k) => {
+      const y = 1470 + k * 62;
+      ctx.fillText(`${k + 1}. ${localName(run.alg, lang)}`, 60, y, W - 120);
+      ctx.globalAlpha = 0.65;
+      ctx.fillText(`${t('ops')}: ${formatInt(run.ops)}   ${t('time')}: ${formatTime(run.elapsed)}`, 60, y + 36, W - 120);
+      ctx.globalAlpha = 0.85;
+    });
+    ctx.restore();
+  }
+
+  // progress bar and brand
+  ctx.save();
+  const barW = W - 120;
+  const progress = v.seconds > 0 ? clamp(elapsed / v.seconds, 0, 1) : 1;
+  ctx.globalAlpha = 0.25;
+  ctx.fillStyle = bg.fg;
+  ctx.fillRect(60, H - 96, barW, 8);
+  ctx.globalAlpha = 0.9;
+  ctx.fillRect(60, H - 96, barW * progress, 8);
+  ctx.font = `700 30px ${FONT}`;
+  ctx.globalAlpha = 0.6;
+  ctx.textBaseline = 'bottom';
+  ctx.fillText('sortingame', 60, H - 40);
+  ctx.textAlign = 'right';
+  ctx.fillText(formatTime(elapsed), W - 60, H - 40);
+  ctx.restore();
+}
+
+function startRecording() {
+  if (video.active) {
+    finishRecording();
+    return;
+  }
+  if (!VideoRecorder.isSupported()) {
+    toast(t('videoUnsupported'));
+    return;
+  }
+  playing = false;
+  updatePlayButton();
+
+  const canvas = createVideoCanvas(VIDEO_WIDTH, VIDEO_HEIGHT);
+  const n = effectiveN();
+  const values = makeValues(n, S.order);
+  const runs = racers.map((r) => new Run(r.algId, values));
+  let total = 0;
+  for (const run of runs) total = Math.max(total, countOps(run.alg.fn, values, 3_000_000).ops);
+  const seconds = S.videoDur || clamp(total / 120, 6, 60);
+  if (photoSource) buildPhoto(n, true);
+
+  Object.assign(video, {
+    active: true,
+    canvas,
+    ctx: canvas.getContext('2d', CPU_CANVAS),
+    W: VIDEO_WIDTH,
+    H: VIDEO_HEIGHT,
+    runs,
+    n,
+    css: makeColors(stops(), n, S.gradient === CUSTOM_ID && S.custom.reverse, photo),
+    bg: getBackground(S.bg),
+    // operations per second, so the sort fills the requested time
+    rate: total / seconds,
+    untilDone: !S.videoDur,
+    acc: 0,
+    last: nowMs(),
+    seconds,
+    total,
+    start: nowMs(),
+    frames: 0,
+    statusAt: 0,
+    hiMasks: runs.map(() => new Uint8Array(n)),
+  });
+  const audioStream = soundRunning() ? sound.stream : null;
+  video.rec = new VideoRecorder(canvas, { audioStream });
+  video.rec.start();
+  // requestAnimationFrame stalls while the compositor is busy; a timer keeps
+  // the frames coming, so that even a slow page ends up with a file.
+  video.timer = setInterval(() => {
+    if (video.active && nowMs() - video.last > 150) recordFrame(nowMs());
+  }, 100);
+  if (!audioStream) toast(t('videoNoSound'));
+  $('#video-preview').hidden = true;
+  $('#video-download').hidden = true;
+  updateVideoUi();
+}
+
+function recordFrame(now) {
+  const v = video;
+  // the first animation frame can carry a timestamp slightly before "start"
+  const elapsed = Math.max(0, (now - v.start) / 1000);
+  v.frames++;
+  // The sort is paced by wall-clock time, so a low frame rate makes the video
+  // choppy but does not stretch it.
+  const dt = clamp((now - v.last) / 1000, 0, 0.25);
+  v.last = now;
+  v.acc += v.rate * dt;
+  const count = Math.floor(v.acc);
+  v.acc -= count;
+  const audible = soundRunning();
+  let allDone = true;
+  v.runs.forEach((run, k) => {
+    const mask = v.hiMasks[k];
+    if (!run.finished) {
+      let done = 0;
+      while (done < count) {
+        if (!run.step()) break;
+        done++;
+        if (audible) sound.event(run.hiType, run.values, evI(run.lastEvent), evJ(run.lastEvent));
+      }
+      run.elapsed = elapsed;
+      if (!run.finished) allDone = false;
+    }
+    mask.fill(0);
+    for (const i of run.hi) if (i < mask.length) mask[i] = 1;
+  });
+  drawVideoFrame(v, elapsed);
+  if (now - v.statusAt > 200) {
+    v.statusAt = now;
+    $('#video-status').textContent = `${t('recording')} ${elapsed.toFixed(1)} / ${v.seconds.toFixed(1)} s`;
+  }
+  if (shouldStopRecording({ frames: v.frames, elapsed, seconds: v.seconds, allDone, untilDone: v.untilDone })) {
+    finishRecording();
+  }
+}
+
+async function finishRecording() {
+  const v = video;
+  if (!v.active) return;
+  v.active = false;
+  clearInterval(v.timer);
+  v.timer = 0;
+  // the pieces were kept in main memory for the video canvas
+  if (photoSource) buildPhoto(effectiveN());
+  let message = t('recording');
+  try {
+    const { blob, ext } = await v.rec.stop();
+    if (blob.size) {
+      if (v.url) URL.revokeObjectURL(v.url);
+      v.url = URL.createObjectURL(blob);
+      const preview = $('#video-preview');
+      preview.src = v.url;
+      preview.hidden = false;
+      const link = $('#video-download');
+      link.href = v.url;
+      link.download = `sortingame-${S.shape}-${Date.now()}.${ext}`;
+      link.textContent = t('download');
+      link.hidden = false;
+      message = t('videoReady');
+    } else {
+      message = t('videoEmpty');
+    }
+  } catch (err) {
+    message = String((err && err.message) || err);
+  }
+  $('#video-status').textContent = message;
+  updateVideoUi();
+  lastFrame = nowMs();
+}
+
+function updateVideoUi() {
+  const button = $('#btn-record');
+  button.textContent = t(video.active ? 'stop' : 'record');
+  button.classList.toggle('primary', !video.active);
+  if (video.active) $('#video-status').textContent = t('recording');
+}
+
+/* ------------------------------------------------------------------ */
+/* language                                                            */
+/* ------------------------------------------------------------------ */
+
+function applyLang() {
+  t = makeT(lang);
+  document.documentElement.lang = lang;
+  document.title = t('title');
+  for (const node of $$('[data-i18n]')) node.textContent = t(node.dataset.i18n);
+  for (const node of $$('[data-i18n-title]')) {
+    node.title = t(node.dataset.i18nTitle);
+    node.setAttribute('aria-label', t(node.dataset.i18nTitle));
+  }
+  renderAlgorithms();
+  renderShapes();
+  renderGradients();
+  renderStops();
+  renderBackgrounds();
+  renderOrders();
+  renderQuickCounts();
+  renderVoices();
+  renderDurations();
+  relabelRacers();
+  updateStageHead();
+  updateCapHint();
+  updatePlayButton();
+  updateSoundButton();
+  updateSliderOutputs();
+  updateRivalButton();
+  updateVideoUi();
+  updateHud(true);
+}
+
+function setLang(next) {
+  lang = next;
+  S.lang = next;
+  applyLang();
+  save();
+}
+
+function share() {
+  const query = toQuery(S);
+  try {
+    history.replaceState(null, '', query ? `?${query}` : location.pathname);
+  } catch {
+    /* not allowed here, the link below still works */
+  }
+  const url = `${location.origin}${location.pathname}${query ? `?${query}` : ''}`;
+  const ok = () => toast(t('shareCopied'));
+  const fail = () => toast(t('shareFailed'));
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(ok, fail);
+  } else {
+    fail();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* events                                                              */
+/* ------------------------------------------------------------------ */
+
+function bind() {
+  $('#btn-play').addEventListener('click', togglePlay);
+  $('#btn-restart').addEventListener('click', restart);
+  $('#btn-step').addEventListener('click', stepOnce);
+  $('#btn-shuffle').addEventListener('click', shuffle);
+  $('#btn-sound').addEventListener('click', () => setSound(!S.sound));
+  $('#sound-toggle').addEventListener('change', (e) => setSound(e.target.checked));
+  $('#btn-share').addEventListener('click', share);
+  $('#btn-lang').addEventListener('click', () => setLang(lang === 'ru' ? 'en' : 'ru'));
+
+  $('#alg-groups').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-alg]');
+    if (button) setAlgorithm(button.dataset.alg);
+  });
+  $('#shapes').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-shape]');
+    if (!button) return;
+    S.shape = button.dataset.shape;
+    renderShapes();
+    save();
+  });
+  $('#gradients').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-grad]');
+    if (!button) return;
+    S.gradient = button.dataset.grad;
+    colorsDirty = true;
+    renderGradients();
+    if (S.gradient === CUSTOM_ID) renderStops();
+    save();
+  });
+  $('#backgrounds').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-bg]');
+    if (!button) return;
+    S.bg = button.dataset.bg;
+    renderBackgrounds();
+    save();
+  });
+  $('#orders').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-order]');
+    if (!button) return;
+    S.order = button.dataset.order;
+    renderOrders();
+    resetRuns();
+    save();
+  });
+  $('#quick-counts').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-n]');
+    if (!button) return;
+    setCount(Number(button.dataset.n));
+  });
+  $('#voices').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-voice]');
+    if (!button) return;
+    S.voice = button.dataset.voice;
+    if (sound) sound.setVoice(S.voice);
+    renderVoices();
+    save();
+  });
+  $('#durations').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-dur]');
+    if (!button) return;
+    S.videoDur = Number(button.dataset.dur);
+    renderDurations();
+    save();
+  });
+
+  $('#speed').addEventListener('input', (e) => {
+    S.speed = Number(e.target.value);
+    updateSliderOutputs();
+    save();
+  });
+  $('#glow').addEventListener('input', (e) => {
+    S.glow = Number(e.target.value);
+    updateSliderOutputs();
+    save();
+  });
+  $('#size').addEventListener('input', (e) => {
+    S.size = Number(e.target.value);
+    updateSliderOutputs();
+    save();
+  });
+  $('#spin').addEventListener('input', (e) => {
+    S.spin = Number(e.target.value);
+    updateSliderOutputs();
+    save();
+  });
+  $('#volume').addEventListener('input', (e) => {
+    S.volume = Number(e.target.value);
+    if (sound) sound.setVolume(S.volume / 100);
+    updateSliderOutputs();
+    save();
+  });
+  $('#count').addEventListener('input', (e) => {
+    setCount(sliderToN(Number(e.target.value)), false);
+  });
+  $('#labels').addEventListener('change', (e) => {
+    S.labels = e.target.checked;
+    save();
+  });
+  $('#battle').addEventListener('change', (e) => {
+    S.battle = e.target.checked;
+    buildRacers();
+    updateRivalButton();
+    save();
+  });
+  $('#btn-add-rival').addEventListener('click', () => {
+    if (S.rivals.length >= LIMITS.maxRivals) return;
+    const taken = new Set(racerIds());
+    const next = ['merge', 'heap', 'insertion', 'shell', 'bubble', 'quick'].find((id) => !taken.has(id));
+    S.rivals.push(next || 'bubble');
+    buildRacers();
+    updateRivalButton();
+    save();
+  });
+
+  $('#btn-add-stop').addEventListener('click', () => {
+    S.custom.stops = addStop(S.custom.stops) || S.custom.stops;
+    renderStops();
+    customChanged();
+  });
+  $('#btn-reverse').addEventListener('click', () => {
+    S.custom.reverse = !S.custom.reverse;
+    $('#btn-reverse').setAttribute('aria-pressed', S.custom.reverse ? 'true' : 'false');
+    customChanged();
+  });
+  $('#btn-random').addEventListener('click', () => {
+    S.custom.stops = randomGradient() || S.custom.stops;
+    renderStops();
+    customChanged();
+  });
+
+  $('#photo-input').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (file) loadPhoto(file);
+  });
+  $('#btn-photo-clear').addEventListener('click', clearPhoto);
+
+  $('#btn-record').addEventListener('click', startRecording);
+
+  for (const button of $$('.tab-btn')) {
+    button.addEventListener('click', () => {
+      for (const other of $$('.tab-btn')) {
+        const on = other === button;
+        other.classList.toggle('active', on);
+        other.setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+      for (const id of ['look', 'data', 'sound', 'video']) $(`#tab-${id}`).hidden = id !== button.dataset.tab;
+    });
+  }
+
+  window.addEventListener('keydown', (e) => {
+    resumeAudio();
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'VIDEO') return;
+    switch (e.code) {
+      case 'Space':
+        e.preventDefault();
+        togglePlay();
+        break;
+      case 'KeyR':
+        restart();
+        break;
+      case 'KeyS':
+        shuffle();
+        break;
+      case 'ArrowRight':
+        e.preventDefault();
+        stepOnce();
+        break;
+      case 'KeyM':
+        setSound(!S.sound);
+        break;
+      default:
+        break;
+    }
+  });
+  window.addEventListener('pointerdown', resumeAudio, true);
+  window.addEventListener('resize', () => {
+    needResize = true;
+  });
+  if (resizeObserver) resizeObserver.observe($('#racers'));
+}
+
+function setCount(n, syncSlider = true) {
+  S.n = clamp(Math.round(n), N_MIN, N_MAX);
+  if (syncSlider) $('#count').value = String(nToSlider(S.n));
+  renderQuickCounts();
+  resetRuns();
+  save();
+}
+
+/* ------------------------------------------------------------------ */
+/* start                                                               */
+/* ------------------------------------------------------------------ */
+
+function init() {
+  for (const key of STAT_KEYS) mainStats[key] = $(`#st-${key}`);
+  $('#speed').value = String(S.speed);
+  $('#glow').value = String(S.glow);
+  $('#size').value = String(S.size);
+  $('#spin').value = String(S.spin);
+  $('#volume').value = String(S.volume);
+  $('#count').value = String(nToSlider(S.n));
+  $('#labels').checked = S.labels;
+  $('#battle').checked = S.battle;
+
+  applyLang();
+  buildRacers();
+  bind();
+  if (S.sound) setSound(true);
+  requestAnimationFrame(frame);
+}
+
+init();

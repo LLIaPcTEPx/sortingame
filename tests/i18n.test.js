@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { LANGS, STRINGS, detectLang, makeT, orderName, localName } from '../js/i18n.js';
+import { ORDERS, CATEGORIES } from '../js/algorithms.js';
+
+test('both languages define exactly the same keys', () => {
+  assert.deepEqual(LANGS, ['ru', 'en']);
+  assert.deepEqual(Object.keys(STRINGS.ru).sort(), Object.keys(STRINGS.en).sort());
+  for (const lang of LANGS) {
+    for (const [key, value] of Object.entries(STRINGS[lang])) {
+      assert.equal(typeof value, 'string');
+      assert.ok(value.trim().length > 0, `${lang}.${key} is not empty`);
+    }
+  }
+  assert.notEqual(STRINGS.ru.tagline, STRINGS.en.tagline, 'the languages really differ');
+});
+
+test('names for every starting order and every category', () => {
+  assert.ok(ORDERS.length >= 9);
+  for (const lang of LANGS) {
+    for (const order of ORDERS) assert.ok(STRINGS[lang][`order_${order}`], `${lang}: order_${order}`);
+    for (const cat of CATEGORIES) assert.ok(STRINGS[lang][`cat_${cat}`], `${lang}: cat_${cat}`);
+  }
+});
+
+test('placeholders are the same in both languages', () => {
+  const placeholders = (s) =>
+    [...s.matchAll(/\{(\w+)\}/g)]
+      .map((m) => m[1])
+      .sort()
+      .join(',');
+  for (const key of Object.keys(STRINGS.en)) {
+    assert.equal(placeholders(STRINGS.ru[key]), placeholders(STRINGS.en[key]), key);
+  }
+  assert.equal(placeholders(STRINGS.en.capped), 'n');
+  assert.equal(placeholders(STRINGS.ru.photoSquare), 'n');
+});
+
+test('detectLang picks Russian for the languages that use it', () => {
+  for (const tag of ['ru', 'ru-RU', 'RU', 'uk-UA', 'be', 'kk-KZ', 'ky', 'mn-MN', 'ru-BY']) {
+    assert.equal(detectLang(tag), 'ru', tag);
+  }
+  for (const tag of ['en', 'en-US', 'en-GB', 'de', 'fr-FR', 'zh', 'tr', 'russian', '', null, undefined, 42]) {
+    assert.equal(detectLang(tag), 'en', String(tag));
+  }
+});
+
+test('makeT translates, substitutes and falls back', () => {
+  const ru = makeT('ru');
+  const en = makeT('en');
+  assert.equal(ru('play'), 'Пуск');
+  assert.equal(en('play'), 'Play');
+  assert.equal(ru('capped', { n: 8 }), 'Для этого алгоритма максимум — 8 элементов');
+  assert.equal(en('capped', { n: 8 }), 'This algorithm is capped at 8 elements');
+  assert.equal(en('capped'), 'This algorithm is capped at {n} elements', 'no variables, no substitution');
+  assert.equal(en('capped', { other: 1 }), 'This algorithm is capped at {n} elements', 'unknown variable stays');
+  assert.equal(ru('nope'), 'nope', 'unknown key returns itself');
+  assert.equal(makeT('de')('play'), 'Play', 'unknown language falls back to English');
+  assert.equal(makeT(undefined)('play'), 'Play');
+});
+
+test('orderName and localName', () => {
+  assert.equal(orderName('shuffle', 'ru'), 'Случайный');
+  assert.equal(orderName('shuffle', 'en'), 'Shuffle');
+  assert.equal(orderName('sawtooth', 'en'), 'Sawtooth');
+  assert.equal(orderName('nope', 'ru'), 'nope');
+  assert.equal(orderName('shuffle', 'de'), 'Shuffle');
+
+  assert.equal(localName({ name: { ru: 'Колесо', en: 'Wheel' } }, 'ru'), 'Колесо');
+  assert.equal(localName({ name: { ru: 'Колесо', en: 'Wheel' } }, 'en'), 'Wheel');
+  assert.equal(localName({ name: { en: 'Wheel' } }, 'ru'), 'Wheel', 'falls back to English');
+  assert.equal(localName({ name: { ru: 'Колесо' } }, 'en'), '', 'no silent empty fallback to Russian');
+  assert.equal(localName(null, 'ru'), '');
+  assert.equal(localName({}, 'ru'), '');
+});

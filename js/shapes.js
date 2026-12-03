@@ -212,7 +212,10 @@ const defs = {
   ring: {
     geometry(n, w, h) {
       const m = Math.min(w, h) * 0.04;
-      const R = Math.min(w, h) / 2 - m;
+      const outer = Math.min(w, h) / 2 - m;
+      // the largest dot (Size 200 %, highlighted) must still fit inside the box
+      const big = Math.min(((Math.PI * outer) / n) * 0.92, outer * 0.22);
+      const R = outer - big * 2.2;
       return { n, cx: w / 2, cy: h / 2, R, r0: R * 0.24, step: TAU / n };
     },
     draw(ctx, g, s) {
@@ -254,7 +257,20 @@ const defs = {
         ys[i] = cy + r * Math.sin(t);
         if (i) spacing += Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]);
       }
-      return { n, cx, cy, R, xs, ys, dot: n > 1 ? (spacing / (n - 1)) * 0.46 : R * 0.3 };
+      let dot = n > 1 ? (spacing / (n - 1)) * 0.46 : R * 0.3;
+      // shrink the whole spiral when the largest dot would leave the box
+      const room = Math.min(w, h) / 2 - 2;
+      dot = Math.min(dot, room * 0.18);
+      const need = R + dot * 1.9;
+      if (need > room) {
+        const k = (room - dot * 1.9) / R;
+        for (let i = 0; i < n; i++) {
+          xs[i] = cx + (xs[i] - cx) * k;
+          ys[i] = cy + (ys[i] - cy) * k;
+        }
+        dot *= k;
+      }
+      return { n, cx, cy, R, xs, ys, dot };
     },
     draw(ctx, g, s) {
       const { n, cx, cy, xs, ys } = g;

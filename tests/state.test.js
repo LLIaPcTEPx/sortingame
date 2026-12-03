@@ -1,0 +1,224 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  DEFAULTS,
+  LIMITS,
+  DURATIONS,
+  STORAGE_KEY,
+  sanitize,
+  toQuery,
+  fromQuery,
+  loadState,
+  saveState,
+} from '../js/state.js';
+import { ALGORITHMS, ORDERS } from '../js/algorithms.js';
+import { SHAPES } from '../js/shapes.js';
+import { GRADIENT_PRESETS, DEFAULT_CUSTOM } from '../js/gradients.js';
+import { BACKGROUNDS } from '../js/renderer.js';
+import { VOICES } from '../js/sound.js';
+import { mockStorage } from './helpers.js';
+
+const custom = { stops: [{ c: '#112233', p: 0 }, { c: '#aabbcc', p: 1 }], reverse: true };
+
+test('defaults are valid and frozen', () => {
+  assert.ok(Object.isFrozen(DEFAULTS));
+  assert.ok(Object.isFrozen(LIMITS));
+  assert.deepEqual(DURATIONS, [5, 10, 20, 0]);
+  assert.deepEqual(sanitize({}), sanitize(DEFAULTS));
+  assert.equal(sanitize(undefined).alg, 'quick');
+  assert.equal(sanitize(null).n, 64);
+  assert.equal(sanitize('garbage').shape, 'wheel');
+  assert.equal(sanitize(42).bg, 'midnight');
+  assert.deepEqual(sanitize(DEFAULTS).custom, { stops: DEFAULT_CUSTOM.stops, reverse: false });
+
+  assert.ok(ALGORITHMS.some((a) => a.id === DEFAULTS.alg));
+  assert.ok(SHAPES.some((s) => s.id === DEFAULTS.shape));
+  assert.ok(ORDERS.includes(DEFAULTS.order));
+  assert.ok(GRADIENT_PRESETS.some((g) => g.id === DEFAULTS.gradient));
+  assert.ok(BACKGROUNDS.some((b) => b.id === DEFAULTS.bg));
+  assert.ok(VOICES.some((v) => v.id === DEFAULTS.voice));
+  assert.ok(DURATIONS.includes(DEFAULTS.videoDur));
+});
+
+test('sanitize replaces unknown ids and clamps numbers', () => {
+  const s = sanitize({
+    alg: 'nope',
+    shape: 'nope',
+    order: 'nope',
+    n: 1e9,
+    gradient: 'nope',
+    custom: { stops: 'nope', reverse: 'x' },
+    bg: 'nope',
+    glow: 500,
+    size: 5,
+    spin: -1,
+    labels: 'maybe',
+    voice: 'nope',
+    volume: 200,
+    sound: 'true',
+    speed: 101,
+    battle: 0,
+    rivals: 'x',
+    videoDur: 7,
+    lang: 'de',
+  });
+  assert.equal(s.alg, 'quick');
+  assert.equal(s.shape, 'wheel');
+  assert.equal(s.order, 'shuffle');
+  assert.equal(s.n, 1024);
+  assert.equal(s.gradient, 'rainbow');
+  assert.deepEqual(s.custom, { stops: DEFAULT_CUSTOM.stops, reverse: false });
+  assert.equal(s.bg, 'midnight');
+  assert.equal(s.glow, 100);
+  assert.equal(s.size, 20);
+  assert.equal(s.spin, 0);
+  assert.equal(s.labels, false);
+  assert.equal(s.voice, 'pure');
+  assert.equal(s.volume, 100);
+  assert.equal(s.sound, true, '"true" is a boolean');
+  assert.equal(s.speed, 100);
+  assert.equal(s.battle, false, '0 is false');
+  assert.deepEqual(s.rivals, ['merge']);
+  assert.equal(s.videoDur, 10);
+  assert.equal(s.lang, null);
+
+  assert.equal(sanitize({ n: 3 }).n, 4);
+  assert.equal(sanitize({ n: '128' }).n, 128);
+  assert.equal(sanitize({ n: 'x' }).n, 64);
+  assert.equal(sanitize({ n: 64.6 }).n, 65);
+  assert.equal(sanitize({ n: null }).n, 64);
+  assert.equal(sanitize({ n: '' }).n, 64);
+  assert.equal(sanitize({ n: false }).n, 64);
+  assert.equal(sanitize({ n: [] }).n, 64);
+  assert.equal(sanitize({ speed: '  ' }).speed, 40);
+  assert.equal(sanitize({ volume: true }).volume, 70);
+  assert.equal(sanitize({ size: 200 }).size, 200);
+  assert.equal(sanitize({ labels: '1' }).labels, true);
+  assert.equal(sanitize({ labels: false }).labels, false);
+  assert.equal(sanitize({ videoDur: '0' }).videoDur, 0);
+  assert.equal(sanitize({ videoDur: 20 }).videoDur, 20);
+  assert.equal(sanitize({ lang: 'en' }).lang, 'en');
+  assert.equal(sanitize({ lang: 'ru' }).lang, 'ru');
+  assert.equal(sanitize({ gradient: 'custom', custom: { stops: [{ c: '#f00', p: 0 }, { c: '#00f', p: 1 }] } }).custom.stops[0].c, '#ff0000');
+});
+
+test('rivals are valid, unique and limited', () => {
+  const ids = ALGORITHMS.map((a) => a.id);
+  assert.deepEqual(
+    sanitize({ rivals: [ids[3], ids[3], 'nope', ids[5], ids[6], ids[7], ids[8]] }).rivals,
+    [ids[3], ids[5], ids[6]],
+  );
+  assert.deepEqual(sanitize({ rivals: [] }).rivals, ['merge']);
+  assert.deepEqual(sanitize({ rivals: ['nope'] }).rivals, ['merge']);
+  assert.deepEqual(sanitize({ rivals: [ids[1], ids[2]] }).rivals, [ids[1], ids[2]]);
+  assert.equal(LIMITS.maxRivals, 3);
+  assert.equal(sanitize({ rivals: [ids[1], ids[2]] }).rivals.length, 2);
+  assert.notEqual(sanitize({ rivals: [ids[1]] }).rivals, sanitize({ rivals: [ids[1]] }).rivals, 'always a fresh array');
+});
+
+test('a share link only carries what differs from the defaults', () => {
+  assert.equal(toQuery(DEFAULTS), '');
+  assert.equal(toQuery({}), '');
+  assert.equal(toQuery('garbage'), '');
+
+  const q = new URLSearchParams(toQuery({ alg: 'heap', n: 128, sound: true, labels: true }));
+  assert.deepEqual([...q.keys()].sort(), ['alg', 'labels', 'n', 'sound']);
+  assert.equal(q.get('alg'), 'heap');
+  assert.equal(q.get('n'), '128');
+  assert.equal(q.get('sound'), '1');
+  assert.equal(q.get('labels'), '1');
+
+  // battle mode always names its rivals
+  assert.equal(toQuery({ lang: 'en' }), 'lang=en');
+  assert.equal(toQuery({ lang: 'ru' }), 'lang=ru');
+  assert.equal(toQuery({ battle: true }), 'battle=1&rivals=merge');
+  assert.equal(toQuery({ rivals: ['heap'] }), '', 'rivals without battle are not shared');
+});
+
+test('a share link survives a round trip', () => {
+  const states = [
+    DEFAULTS,
+    { alg: 'merge', shape: 'spiral', order: 'reversed', n: 257, gradient: 'fire', bg: 'day', glow: 0, size: 200, spin: 77, labels: true, voice: 'glass', volume: 0, sound: true, speed: 100, videoDur: 0, lang: 'en' },
+    { gradient: 'custom', custom },
+    { battle: true, rivals: ['heap', 'bubble', 'radix'] },
+    { battle: true, rivals: ['bogo'], n: 8, speed: 0 },
+  ];
+  for (const state of states) {
+    const clean = sanitize(state);
+    const link = toQuery(clean);
+    assert.deepEqual(fromQuery(link ? `?${link}` : ''), clean, link);
+    assert.deepEqual(sanitize(fromQuery(link ? `?${link}` : '')), clean);
+  }
+});
+
+test('fromQuery ignores junk and layers on top of the base settings', () => {
+  const s = fromQuery('?alg=nope&n=abc&grad=custom&cg=zzz&rivals=heap,nope&dur=7&lang=de&size=9999');
+  assert.equal(s.alg, 'quick');
+  assert.equal(s.n, 64);
+  assert.equal(s.gradient, 'custom', 'the custom gradient can still be selected');
+  assert.deepEqual(s.custom.stops, DEFAULT_CUSTOM.stops, 'a broken gradient text keeps the base colours');
+  assert.deepEqual(s.rivals, ['heap'], 'unknown rivals are dropped');
+  assert.equal(s.videoDur, 10);
+  assert.equal(s.lang, null);
+  assert.equal(s.size, 200);
+
+  const base = sanitize({ alg: 'heap', n: 128, speed: 10 });
+  const layered = fromQuery('?speed=90', base);
+  assert.equal(layered.alg, 'heap', 'kept from the base');
+  assert.equal(layered.n, 128);
+  assert.equal(layered.speed, 90, 'overridden by the link');
+
+  assert.equal(fromQuery('?battle=0', { battle: true }).battle, false);
+  assert.equal(fromQuery('?sound=1').sound, true);
+  assert.equal(fromQuery('?rev=1&grad=custom&cg=ff0000@0,0000ff@1').custom.reverse, true);
+  assert.equal(fromQuery('?rev=0&grad=custom&cg=ff0000@0,0000ff@1').custom.reverse, false);
+  assert.deepEqual(fromQuery('?grad=custom&cg=ff0000@0,0000ff@1').custom.stops, [
+    { c: '#ff0000', p: 0 },
+    { c: '#0000ff', p: 1 },
+  ]);
+  assert.deepEqual(fromQuery(null), sanitize(DEFAULTS));
+});
+
+test('loadState merges saved settings, then the link', () => {
+  const storage = mockStorage({
+    [STORAGE_KEY]: JSON.stringify({ alg: 'merge', n: 200, sound: true, rivals: ['heap', 'bubble'], custom }),
+  });
+  const s = loadState(storage, '');
+  assert.equal(s.alg, 'merge');
+  assert.equal(s.n, 200);
+  assert.equal(s.sound, true);
+  assert.deepEqual(s.rivals, ['heap', 'bubble']);
+  assert.deepEqual(s.custom, custom);
+  assert.equal(s.shape, 'wheel', 'unsaved settings stay at their defaults');
+
+  const linked = loadState(storage, '?alg=heap&n=32');
+  assert.equal(linked.alg, 'heap');
+  assert.equal(linked.n, 32);
+  assert.equal(linked.sound, true, 'the link does not reset the rest');
+
+  for (const broken of ['{not json', 'null', '"text"', '[]']) {
+    const st = mockStorage({ [STORAGE_KEY]: broken });
+    assert.deepEqual(loadState(st, ''), sanitize(DEFAULTS), broken);
+  }
+  assert.deepEqual(loadState(null, ''), sanitize(DEFAULTS));
+  assert.deepEqual(loadState(undefined, undefined), sanitize(DEFAULTS));
+});
+
+test('saveState stores a clean copy and never throws', () => {
+  const storage = mockStorage();
+  saveState(storage, { alg: 'heap', n: 5000, rivals: ['nope'] });
+  const saved = JSON.parse(storage.getItem(STORAGE_KEY));
+  assert.equal(saved.alg, 'heap');
+  assert.equal(saved.n, 1024, 'saved values are already sanitized');
+  assert.deepEqual(saved.rivals, ['merge']);
+  assert.deepEqual(loadState(storage, ''), saved);
+
+  const failing = {
+    setItem() {
+      throw new Error('QuotaExceededError');
+    },
+  };
+  assert.doesNotThrow(() => saveState(failing, DEFAULTS));
+  assert.doesNotThrow(() => saveState(null, DEFAULTS));
+});
