@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULTS,
   LIMITS,
+  MAX_RACERS,
   DURATIONS,
   STORAGE_KEY,
   sanitize,
@@ -18,7 +19,7 @@ import { ALGORITHMS, ORDERS } from '../js/algorithms.js';
 import { SHAPES, GLYPHS } from '../js/shapes.js';
 import { GRADIENT_PRESETS, DEFAULT_CUSTOM } from '../js/gradients.js';
 import { BACKGROUNDS } from '../js/renderer.js';
-import { VOICES } from '../js/sound.js';
+import { VOICES, DEFAULT_SYNTH, sanitizeSynth } from '../js/sound.js';
 import { mockStorage } from './helpers.js';
 
 const custom = { stops: [{ c: '#112233', p: 0 }, { c: '#aabbcc', p: 1 }], reverse: true };
@@ -33,6 +34,9 @@ test('defaults are valid and frozen', () => {
   assert.equal(sanitize('garbage').shape, 'wheel');
   assert.equal(sanitize(42).bg, 'midnight');
   assert.deepEqual(sanitize(DEFAULTS).custom, { stops: DEFAULT_CUSTOM.stops, reverse: false });
+  assert.deepEqual(sanitize({}).synth, sanitizeSynth(DEFAULT_SYNTH));
+  assert.deepEqual(sanitize({ synth: { wave: 'square' } }).synth, sanitizeSynth({ wave: 'square' }));
+  assert.notEqual(sanitize({}).synth, sanitize({}).synth, 'always a fresh copy');
 
   assert.ok(ALGORITHMS.some((a) => a.id === DEFAULTS.alg));
   assert.ok(SHAPES.some((s) => s.id === DEFAULTS.shape));
@@ -116,13 +120,20 @@ test('rivals are valid, unique, limited — and never the main algorithm', () =>
   const ids = ALGORITHMS.map((a) => a.id);
   assert.deepEqual(
     sanitize({ rivals: [ids[3], ids[3], 'nope', ids[5], ids[6], ids[7], ids[8]] }).rivals,
-    [ids[3], ids[5], ids[6]],
+    [ids[3], ids[5], ids[6], ids[7], ids[8]],
   );
   assert.deepEqual(sanitize({ rivals: [] }).rivals, ['merge']);
   assert.deepEqual(sanitize({ rivals: ['nope'] }).rivals, ['merge']);
   assert.deepEqual(sanitize({ rivals: [ids[1], ids[2]] }).rivals, [ids[1], ids[2]]);
-  assert.equal(LIMITS.maxRivals, 3);
+  assert.equal(MAX_RACERS, 9, 'a battle has at most nine racers');
+  assert.equal(LIMITS.maxRivals, 8);
   assert.equal(sanitize({ rivals: [ids[1], ids[2]] }).rivals.length, 2);
+  // nine racers fit, a tenth does not; nobody shares an algorithm
+  const ten = sanitize({ rivals: ids.slice(1, 11) }).rivals;
+  assert.equal(ten.length, 8);
+  assert.deepEqual(ten, ids.slice(1, 9));
+  assert.equal(new Set(ten).size, 8);
+  assert.ok(!ten.includes('quick'));
   assert.notEqual(sanitize({ rivals: [ids[1]] }).rivals, sanitize({ rivals: [ids[1]] }).rivals, 'always a fresh array');
 
   // a racer never sorts with the algorithm of another one
@@ -138,7 +149,18 @@ test('nextRival proposes an algorithm nobody uses yet', () => {
   assert.equal(nextRival(['quick', 'merge']), 'heap');
   assert.equal(nextRival(['quick', 'merge', 'heap']), 'insertion');
   assert.equal(nextRival(['quick', 'merge', 'heap', 'insertion']), 'shell');
-  assert.equal(nextRival(['merge', 'heap', 'insertion', 'shell', 'bubble', 'quick']), 'merge', 'never undefined');
+  assert.equal(nextRival(['merge', 'heap', 'insertion', 'shell', 'bubble', 'quick']), 'selection');
+  // the favourite list is used up: any other algorithm that takes any array size
+  assert.equal(
+    nextRival(['merge', 'heap', 'insertion', 'shell', 'bubble', 'quick', 'selection', 'comb', 'cocktail', 'gnome', 'tim', 'radix', 'counting', 'bucket']),
+    'intro',
+  );
+  // every racer of a full battle gets its own algorithm
+  const full = ['quick'];
+  while (full.length < MAX_RACERS) full.push(nextRival(full));
+  assert.equal(new Set(full).size, MAX_RACERS);
+  assert.ok(full.every((id) => ALGORITHMS.some((a) => a.id === id)));
+  assert.ok(nextRival(ALGORITHMS.map((a) => a.id)), 'never undefined');
 });
 
 test('pickRacer gives a racer another algorithm; taken ones swap', () => {
@@ -177,6 +199,13 @@ test('a share link only carries what differs from the defaults', () => {
   assert.equal(toQuery({ lang: 'ru' }), 'lang=ru');
   assert.equal(toQuery({ battle: true }), 'battle=1&rivals=merge');
   assert.equal(toQuery({ rivals: ['heap'] }), '', 'rivals without battle are not shared');
+
+  // a sound of your own travels as JSON, and only when it is not the default one
+  assert.equal(toQuery({ synth: DEFAULT_SYNTH }), '');
+  assert.equal(toQuery({ synth: {} }), '');
+  const own = new URLSearchParams(toQuery({ synth: { wave: 'square' } }));
+  assert.deepEqual([...own.keys()], ['synth']);
+  assert.equal(JSON.parse(own.get('synth')).wave, 'square');
 });
 
 test('a share link survives a round trip', () => {
@@ -186,6 +215,18 @@ test('a share link survives a round trip', () => {
     { gradient: 'custom', custom },
     { battle: true, rivals: ['heap', 'bubble', 'radix'] },
     { battle: true, rivals: ['bogo'], n: 8, speed: 0 },
+    { battle: true, rivals: ['merge', 'heap', 'insertion', 'shell', 'bubble', 'selection', 'comb', 'cocktail'] },
+    {
+      voice: 'custom',
+      synth: {
+        wave: 'sawtooth',
+        octave: 0,
+        dur: 0.4,
+        scale: 'major',
+        ops: { read: { on: false }, swap: { vol: 10, shift: -7 } },
+        finish: { on: true, wave: 'square', gap: 0.2, melody: [12, null, 7, null, null, null, null], chord: [0] },
+      },
+    },
   ];
   for (const state of states) {
     const clean = sanitize(state);
@@ -223,6 +264,13 @@ test('fromQuery ignores junk and layers on top of the base settings', () => {
     { c: '#0000ff', p: 1 },
   ]);
   assert.deepEqual(fromQuery(null), sanitize(DEFAULTS));
+
+  // a broken sound in the link leaves the one of the base settings alone
+  const mine = sanitize({ synth: { wave: 'square' } });
+  for (const broken of ['%7Bnot json', '5', 'null', '%5B%5D']) {
+    assert.deepEqual(fromQuery(`?synth=${broken}`, mine).synth, mine.synth, broken);
+  }
+  assert.deepEqual(fromQuery('?synth=%7B%22wave%22%3A%22triangle%22%7D', mine).synth.wave, 'triangle');
 });
 
 test('loadState merges saved settings, then the link', () => {

@@ -4,10 +4,13 @@ import assert from 'node:assert/strict';
 import {
   VIDEO_WIDTH,
   VIDEO_HEIGHT,
+  VIDEO_AREA,
+  VIDEO_STATS,
   MIN_VIDEO_FRAMES,
   pickMimeType,
   shouldStopRecording,
   fitRate,
+  videoRegions,
   VideoRecorder,
 } from '../js/video.js';
 
@@ -245,4 +248,56 @@ test('isSupported is false without MediaRecorder or captureStream', () => {
     delete globalThis.HTMLCanvasElement.prototype.captureStream;
     assert.equal(VideoRecorder.isSupported(), false);
   });
+});
+
+test('the frame has room for one to nine racers, and no caption ever covers a sorting', () => {
+  assert.deepEqual(VIDEO_STATS, ['comparisons', 'swaps', 'writes', 'reads', 'ops', 'rate', 'time', 'complexity']);
+  const hit = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+  for (let count = 1; count <= 9; count++) {
+    const regions = videoRegions(count);
+    assert.equal(regions.length, count);
+    for (const [k, r] of regions.entries()) {
+      for (const [x, y, w, h] of [r.box, r.cap]) {
+        assert.ok(Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(w) && Number.isInteger(h), 'whole pixels');
+        assert.ok(w > 100 && h > 60, `count ${count}: ${w}×${h}`);
+        // inside the frame, below the header and above the footer
+        assert.ok(x >= VIDEO_AREA.x && y >= VIDEO_AREA.y, `count ${count}: ${x},${y}`);
+        assert.ok(x + w <= VIDEO_WIDTH - VIDEO_AREA.x, `count ${count}: right edge ${x + w}`);
+        assert.ok(y + h <= VIDEO_AREA.y + VIDEO_AREA.h, `count ${count}: bottom edge ${y + h}`);
+      }
+      // the caption sits right under its own box and is as wide as the box
+      assert.equal(r.cap[0], r.box[0]);
+      assert.equal(r.cap[2], r.box[2]);
+      assert.ok(r.cap[1] >= r.box[1] + r.box[3] && r.cap[1] <= r.box[1] + r.box[3] + 20, `count ${count}: caption of ${k}`);
+      // and it is tall enough for its title and all rows of numbers
+      const rows = Math.ceil(VIDEO_STATS.length / r.cols);
+      assert.ok(r.cap[3] >= (r.title ? r.titleH : 0) + rows * (r.label + r.value), `count ${count}: caption height`);
+      assert.ok(r.label > 0 && r.value > r.label);
+      for (let j = k + 1; j < count; j++) {
+        const o = regions[j];
+        assert.ok(!hit(r.box, o.box), `count ${count}: boxes ${k} and ${j}`);
+        assert.ok(!hit(r.cap, o.cap), `count ${count}: captions ${k} and ${j}`);
+        assert.ok(!hit(r.box, o.cap) && !hit(o.box, r.cap), `count ${count}: box ${k} and caption ${j}`);
+      }
+    }
+  }
+  // one racer gets the whole width, two are stacked, a row that is not full is centred
+  assert.deepEqual(videoRegions(1)[0].box, [40, 379, 1000, 1160]);
+  assert.equal(videoRegions(1)[0].title, false);
+  assert.equal(videoRegions(2)[0].box[2], 1000);
+  assert.ok(videoRegions(2)[1].box[1] > videoRegions(2)[0].cap[1]);
+  const three = videoRegions(3);
+  assert.equal(three[0].box[2], 490);
+  assert.equal(three[2].box[0], 295, 'the third racer is centred under the first two');
+  assert.equal(videoRegions(4)[3].box[0], 550);
+  const five = videoRegions(5);
+  assert.equal(five[0].box[2], 320);
+  assert.equal(five[3].box[0], 210, 'the last two of five are centred');
+  const nine = videoRegions(9);
+  assert.equal(nine[8].box[1] > nine[5].box[1] && nine[5].box[1] > nine[2].box[1], true, 'three rows of three');
+  assert.equal(nine[8].box[0], 720);
+  // junk counts
+  for (const junk of [0, -3, NaN, undefined, null, 'x']) assert.equal(videoRegions(junk).length, 1, String(junk));
+  assert.equal(videoRegions(2.7).length, 2);
+  assert.equal(videoRegions('4').length, 4);
 });

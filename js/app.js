@@ -28,7 +28,18 @@ import {
 } from './gradients.js';
 import { SHAPES, GLYPHS } from './shapes.js';
 import { Run, speedToOps, opsToSpeed, formatOps, formatTime, formatInt } from './engine.js';
-import { Sound, VOICES, createAudioContext } from './sound.js';
+import {
+  Sound,
+  VOICES,
+  CUSTOM_VOICE,
+  OP_KINDS,
+  JINGLE_ROWS,
+  JINGLE_STEPS,
+  createAudioContext,
+  sanitizeSynth,
+  noteName,
+  finishSeconds,
+} from './sound.js';
 import {
   Renderer,
   BACKGROUNDS,
@@ -43,8 +54,16 @@ import {
   CPU_CANVAS,
 } from './renderer.js';
 import { makeT, initialLang, orderName, localName } from './i18n.js';
-import { LIMITS, DURATIONS, toQuery, loadState, saveState, pickRacer, nextRival } from './state.js';
-import { VideoRecorder, VIDEO_WIDTH, VIDEO_HEIGHT, shouldStopRecording, fitRate } from './video.js';
+import { LIMITS, DURATIONS, MAX_RACERS, toQuery, loadState, saveState, pickRacer, nextRival } from './state.js';
+import {
+  VideoRecorder,
+  VIDEO_WIDTH,
+  VIDEO_HEIGHT,
+  VIDEO_STATS,
+  shouldStopRecording,
+  fitRate,
+  videoRegions,
+} from './video.js';
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
@@ -261,14 +280,14 @@ const racers = [];
 const video = { active: false, url: null, timer: 0, auto: true, rate: 0, done: false };
 
 const SWEEP_MS = 900;
-/** Seconds a video keeps running after the last sort, so the final chord rings out. */
+/** The least time a video keeps running after the last sort, so the final chord rings out. */
 const FINISH_TAIL = 1.3;
 const N_MIN = LIMITS.n[0];
 const N_MAX = LIMITS.n[1];
 const QUICK_COUNTS = [8, 16, 32, 64, 128, 256, 512, 1024];
 const STAT_KEYS = ['comparisons', 'swaps', 'writes', 'reads', 'ops', 'time'];
 const TABS = ['look', 'data', 'battle', 'sound', 'video'];
-const RACER_STAT_KEYS = ['comparisons', 'swaps', 'writes', 'time'];
+const RACER_STAT_KEYS = ['ops', 'comparisons', 'swaps', 'writes', 'time'];
 
 const mainStats = {};
 
@@ -522,7 +541,13 @@ function makeStatEls(root, keys) {
   const map = {};
   for (const key of keys) {
     const value = el('span', { className: 'stat-v' }, ['0']);
-    root.append(el('div', { className: 'stat' }, [value, el('span', { className: 'stat-k' }, [t(key)])]));
+    // all operations of a racer take a row of their own
+    root.append(
+      el('div', { className: key === 'ops' ? 'stat total' : 'stat' }, [
+        value,
+        el('span', { className: 'stat-k' }, [t(key)]),
+      ]),
+    );
     map[key] = value;
   }
   return map;
@@ -544,12 +569,37 @@ function fillAlgorithmSelect(select, selected, taken = []) {
   select.value = selected;
 }
 
-/** The two selects of the Battle tab: the first and the second racer. */
+/** The racers of the Battle tab: the first two are in the markup, the others are added here. */
 function renderDuel() {
   const ids = racerIds();
   fillAlgorithmSelect($('#duel-a'), S.alg, ids.slice(1));
   fillAlgorithmSelect($('#duel-b'), S.rivals[0], [S.alg, ...S.rivals.slice(1)]);
+  const more = $('#duel-more');
+  more.textContent = '';
+  S.rivals.slice(1).forEach((id, k) => {
+    const index = k + 2;
+    const select = el('select', {
+      className: 'racer-alg',
+      'aria-label': t('racerAlgorithm'),
+      dataset: { index: String(index) },
+    });
+    fillAlgorithmSelect(select, id, [S.alg, ...S.rivals.filter((_, i) => i !== k + 1)]);
+    const remove = el('button', {
+      type: 'button',
+      className: 'racer-remove',
+      title: t('removeRival'),
+      'aria-label': t('removeRival'),
+      dataset: { remove: String(index) },
+      html: ICONS.close,
+    });
+    more.append(
+      el('div', { className: 'duel-row' }, [el('span', { className: 'racer-num' }, [String(index + 1)]), select, remove]),
+    );
+  });
+  // with a single algorithm there is nobody to swap or to remove
   $('#btn-swap').hidden = !S.battle;
+  for (const button of $$('#duel [data-remove]')) button.hidden = !S.battle;
+  $('#racer-count').textContent = S.battle ? t('racersCount', { n: ids.length, max: MAX_RACERS }) : '';
 }
 
 /** The switch above the stage: one algorithm or a battle. */
@@ -572,10 +622,13 @@ function showTab(id) {
 
 function buildRacers() {
   const wrap = $('#racers');
+  // the boxes of the previous racers leave the page: stop watching their size
+  if (resizeObserver) for (const r of racers) resizeObserver.unobserve(r.canvas.parentElement);
   wrap.textContent = '';
   racers.length = 0;
   const ids = racerIds();
   wrap.classList.toggle('solo', ids.length === 1);
+  wrap.classList.toggle('dense', ids.length >= 5);
   wrap.dataset.count = String(ids.length);
   $('#stage').classList.toggle('battle', ids.length > 1);
 
@@ -712,11 +765,27 @@ function setStats(els, run) {
   if (els.time) els.time.textContent = formatTime(run.elapsed);
 }
 
+/** The numbers of the whole stage: in a battle they add up all racers. */
+function stageTotals() {
+  const total = { comparisons: 0, swaps: 0, writes: 0, reads: 0, ops: 0, elapsed: 0 };
+  for (const r of racers) {
+    const run = r.run;
+    if (!run) continue;
+    total.comparisons += run.comparisons;
+    total.swaps += run.swaps;
+    total.writes += run.writes;
+    total.reads += run.reads;
+    total.ops += run.ops;
+    total.elapsed = Math.max(total.elapsed, run.elapsed);
+  }
+  return total;
+}
+
 function updateHud(force) {
   const now = nowMs();
   if (!force && now - hudAt < 100) return;
   hudAt = now;
-  if (racers[0]) setStats(mainStats, racers[0].run);
+  setStats(mainStats, stageTotals());
   for (const r of racers) setStats(r.statsEls, r.run);
 }
 
@@ -866,7 +935,13 @@ function chooseRacer(index, id) {
 }
 
 function removeRacer(index) {
-  S.rivals.splice(index - 1, 1);
+  if (index === 0) {
+    // the first racer leaves: the next one takes its place
+    S.alg = S.rivals[0];
+    S.rivals.shift();
+  } else {
+    S.rivals.splice(index - 1, 1);
+  }
   if (!S.rivals.length) {
     // no rival left: a single algorithm again, with the next opponent ready for the next battle
     S.battle = false;
@@ -920,6 +995,7 @@ function sceneKey(now) {
 
 function statLines(run) {
   return [
+    `${t('ops')}: ${formatInt(run.ops)}`,
     `${t('comparisons')}: ${formatInt(run.comparisons)}`,
     `${t('swaps')}: ${formatInt(run.swaps)}`,
     `${t('writes')}: ${formatInt(run.writes)}`,
@@ -993,7 +1069,7 @@ function ensureAudio() {
   if (audio) return true;
   audio = createAudioContext();
   if (!audio) return false;
-  sound = new Sound(audio);
+  sound = new Sound(audio, { synth: S.synth });
   sound.setVoice(S.voice);
   sound.setVolume(S.volume / 100);
   audio.onstatechange = updateSoundButton;
@@ -1025,6 +1101,22 @@ async function setSound(on) {
   save();
 }
 
+/** Listen to the sound of your own from the Sound tab (it works with the sound switch off). */
+async function previewSound(kind) {
+  if (!ensureAudio()) {
+    toast(t('soundUnsupported'));
+    return;
+  }
+  try {
+    await audio.resume();
+  } catch {
+    /* the browser wants a user gesture first */
+  }
+  updateSoundButton();
+  const ok = kind === 'finish' ? sound.previewFinish() : sound.previewOps();
+  if (!ok) toast(t('soundUnsupported'));
+}
+
 function resumeAudio() {
   if (S.sound && audio && audio.state !== 'running') {
     audio.resume().then(updateSoundButton, () => {});
@@ -1041,6 +1133,139 @@ function updateSoundButton() {
   $('#sound-ico').innerHTML = on ? ICONS.soundOn : ICONS.soundOff;
   $('#sound-label').textContent = label;
   $('#sound-toggle').checked = S.sound;
+}
+
+/* ------------------------------------------------------------------ */
+/* a sound of your own                                                 */
+/* ------------------------------------------------------------------ */
+
+/** The pitch shifts an operation can get, in semitones. */
+const SHIFT_VALUES = Array.from({ length: 25 }, (_, k) => k - 12);
+const shiftLabel = (n) => (n > 0 ? `+${n}` : String(n));
+
+/** The controls of the custom voice: id, setting, value from the control, output id, label of the output. */
+const SYNTH_FIELDS = [
+  ['synth-wave', 'wave', String, null, null],
+  ['synth-scale', 'scale', String, null, null],
+  ['synth-octave', 'octave', (v) => Number(v) / 100, 'synth-octave-out', (v) => `${v}%`],
+  ['synth-attack', 'attack', (v) => Number(v) / 1000, 'synth-attack-out', (v) => `${v} ms`],
+  ['synth-dur', 'dur', (v) => Number(v) / 1000, 'synth-dur-out', (v) => `${v} ms`],
+  ['synth-low', 'low', Number, 'synth-low-out', (v) => `${v} Hz`],
+  [
+    'synth-range',
+    'range',
+    (v) => Number(v) / 10,
+    'synth-range-out',
+    (v) => `${(Number(v) / 10).toFixed(1)} ${t('octaveUnit')}`,
+  ],
+];
+
+/** The same for the custom jingle. */
+const FINISH_FIELDS = [
+  ['synth-finish-wave', 'wave', String, null, null],
+  ['synth-finish-dur', 'dur', (v) => Number(v) / 1000, 'synth-finish-dur-out', (v) => `${v} ms`],
+  ['synth-finish-gap', 'gap', (v) => Number(v) / 1000, 'synth-finish-gap-out', (v) => `${v} ms`],
+];
+
+/** Change the custom sound, hand it to the mixer and remember it. */
+function updateSynth(change) {
+  const next = sanitizeSynth(S.synth);
+  change(next);
+  S.synth = sanitizeSynth(next);
+  if (sound) sound.setSynth(S.synth);
+  save();
+}
+
+/** An edit of the voice of your own selects it right away, so that it can be heard. */
+function useCustomVoice() {
+  if (S.voice === CUSTOM_VOICE) return;
+  S.voice = CUSTOM_VOICE;
+  if (sound) sound.setVoice(S.voice);
+  renderVoices();
+}
+
+/** A row for every kind of operation: its switch, loudness and pitch shift. */
+function renderSynthOps() {
+  const root = $('#synth-ops');
+  root.textContent = '';
+  for (const kind of OP_KINDS) {
+    const op = S.synth.ops[kind];
+    const name = t(`op_${kind}`);
+    const on = el('input', { type: 'checkbox', checked: op.on, dataset: { opOn: kind } });
+    const vol = el('input', {
+      type: 'range',
+      min: '0',
+      max: '100',
+      step: '1',
+      value: String(op.vol),
+      'aria-label': `${name}: ${t('opVol')}`,
+      dataset: { opVol: kind },
+    });
+    const volOut = el('output', {}, [`${op.vol}%`]);
+    const shift = el('select', { 'aria-label': `${name}: ${t('opShift')}`, dataset: { opShift: kind } });
+    for (const value of SHIFT_VALUES) shift.append(el('option', { value: String(value) }, [shiftLabel(value)]));
+    shift.value = String(op.shift);
+    root.append(el('div', { className: 'op-row' }, [el('label', { className: 'op-name' }, [on, name]), vol, volOut, shift]));
+  }
+}
+
+/** The jingle editor: a grid of notes, one column per step and one for the final chord. */
+function renderJingle() {
+  const root = $('#jingle');
+  root.textContent = '';
+  const f = S.synth.finish;
+  root.append(el('span', { className: 'jingle-label' }));
+  for (let step = 0; step < JINGLE_STEPS; step++) root.append(el('span', { className: 'jingle-step' }, [String(step + 1)]));
+  root.append(el('span', { className: 'jingle-step chord' }, [t('chord')]));
+  for (const semi of JINGLE_ROWS) {
+    root.append(el('span', { className: 'jingle-label' }, [noteName(semi)]));
+    for (let step = 0; step < JINGLE_STEPS; step++) {
+      const on = f.melody[step] === semi;
+      root.append(
+        el('button', {
+          type: 'button',
+          className: `jingle-cell${on ? ' on' : ''}`,
+          dataset: { step: String(step), semi: String(semi) },
+          'aria-pressed': on ? 'true' : 'false',
+          'aria-label': `${step + 1}: ${noteName(semi)}`,
+        }),
+      );
+    }
+    const inChord = f.chord.includes(semi);
+    root.append(
+      el('button', {
+        type: 'button',
+        className: `jingle-cell chord${inChord ? ' on' : ''}`,
+        dataset: { chord: '1', semi: String(semi) },
+        'aria-pressed': inChord ? 'true' : 'false',
+        'aria-label': `${t('chord')}: ${noteName(semi)}`,
+      }),
+    );
+  }
+}
+
+/** The value a control of the editor shows for a setting (sliders work in percent, milliseconds, tenths). */
+function synthControlValue(key, value) {
+  if (key === 'octave') return Math.round(value * 100);
+  if (key === 'attack' || key === 'dur' || key === 'gap') return Math.round(value * 1000);
+  if (key === 'range') return Math.round(value * 10);
+  return value;
+}
+
+function renderSynth() {
+  const s = S.synth;
+  const show = (fields, values) => {
+    for (const [id, key, , outId, format] of fields) {
+      const input = $(`#${id}`);
+      input.value = String(synthControlValue(key, values[key]));
+      if (outId) $(`#${outId}`).textContent = format(input.value);
+    }
+  };
+  show(SYNTH_FIELDS, s);
+  show(FINISH_FIELDS, s.finish);
+  $('#synth-finish-on').checked = s.finish.on;
+  renderSynthOps();
+  renderJingle();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1124,37 +1349,6 @@ function clearPhoto() {
 /* video                                                               */
 /* ------------------------------------------------------------------ */
 
-/**
- * Where every racer goes in the 1080×1920 frame.
- *
- * A racer gets a box for the animation and a strip under it for its caption,
- * so that no text is ever drawn over the sorting itself. The header (title,
- * subtitle) and the footer (progress bar, brand) keep clear of the boxes too.
- *
- * @param {number} count how many racers are recorded
- * @returns {{box: number[], cap: number[], cols: number, title: boolean, label: number, value: number}[]}
- */
-function videoRegions(count) {
-  if (count === 1) {
-    // one racer gets the whole width; round shapes simply centre themselves in the taller box
-    return [{ box: [40, 300, 1000, 1160], cap: [40, 1478, 1000, 156], cols: 3, title: false, label: 26, value: 38 }];
-  }
-  if (count === 2) {
-    return [
-      { box: [40, 300, 1000, 600], cap: [40, 914, 1000, 106], cols: 6, title: true, label: 22, value: 26 },
-      { box: [40, 1052, 1000, 600], cap: [40, 1666, 1000, 106], cols: 6, title: true, label: 22, value: 26 },
-    ];
-  }
-  return [
-    { box: [40, 300, 490, 490], cap: [40, 804, 490, 164], cols: 3, title: true, label: 22, value: 26 },
-    { box: [550, 300, 490, 490], cap: [550, 804, 490, 164], cols: 3, title: true, label: 22, value: 26 },
-    { box: [40, 1032, 490, 490], cap: [40, 1536, 490, 164], cols: 3, title: true, label: 22, value: 26 },
-    { box: [550, 1032, 490, 490], cap: [550, 1536, 490, 164], cols: 3, title: true, label: 22, value: 26 },
-  ];
-}
-
-/** The numbers under a racer in the video: the ones on the page plus the pace and the complexity. */
-const VIDEO_STATS = ['comparisons', 'swaps', 'writes', 'rate', 'time', 'complexity'];
 
 function videoStat(v, run, key) {
   switch (key) {
@@ -1164,6 +1358,10 @@ function videoStat(v, run, key) {
       return formatInt(run.swaps);
     case 'writes':
       return formatInt(run.writes);
+    case 'reads':
+      return formatInt(run.reads);
+    case 'ops':
+      return formatInt(run.ops);
     case 'rate':
       return formatOps(v.rate);
     case 'time':
@@ -1176,8 +1374,7 @@ function videoStat(v, run, key) {
 /** Name and numbers of one racer, in the strip under its box. */
 function drawVideoCaption(ctx, v, run, k, region, bg) {
   const [x, y, w] = region.cap;
-  const { cols, label, value } = region;
-  const wide = cols === 6;
+  const { cols, label, value, rowPad } = region;
   let top = y;
   ctx.save();
   ctx.fillStyle = bg.fg;
@@ -1185,18 +1382,18 @@ function drawVideoCaption(ctx, v, run, k, region, bg) {
   ctx.textBaseline = 'top';
   if (region.title) {
     ctx.globalAlpha = 0.95;
-    ctx.font = `700 ${wide ? 32 : 28}px ${FONT}`;
+    ctx.font = `700 ${region.titleSize}px ${FONT}`;
     ctx.fillText(`${k + 1}. ${localName(run.alg, lang)}`, x, top, w);
-    top += wide ? 44 : 40;
+    top += region.titleH;
   }
   const colW = w / cols;
-  const rowH = label + value + 14;
+  const rowH = label + value + rowPad;
   VIDEO_STATS.forEach((key, i) => {
     const cx = x + (i % cols) * colW;
     const cy = top + Math.floor(i / cols) * rowH;
     ctx.globalAlpha = 0.6;
     ctx.font = `500 ${label}px ${FONT}`;
-    ctx.fillText(t(key), cx, cy, colW - 6);
+    ctx.fillText(key === 'ops' ? t('vops') : t(key), cx, cy, colW - 6);
     ctx.globalAlpha = 0.95;
     ctx.font = `600 ${value}px ${MONO}`;
     ctx.fillText(videoStat(v, run, key), cx, cy + label + 4, colW - 6);
@@ -1232,7 +1429,10 @@ function drawVideoFrame(v, elapsed) {
   ctx.fillText(single ? localName(runs[0].alg, lang) : t('battle'), 60, 96, W - 120);
   ctx.globalAlpha = 0.7;
   ctx.font = `600 38px ${FONT}`;
-  const sub = [single ? runs[0].alg.complexity : '', `${t('count')}: ${v.n}`].filter(Boolean).join('  ·  ');
+  const allOps = v.runs.reduce((sum, run) => sum + run.ops, 0);
+  const sub = [single ? runs[0].alg.complexity : '', `${t('count')}: ${v.n}`, `${t('vops')}: ${formatInt(allOps)}`]
+    .filter(Boolean)
+    .join('  ·  ');
   ctx.fillText(sub, 60, 212, W - 120);
   ctx.restore();
 
@@ -1294,10 +1494,15 @@ function measureRuns() {
   return { n, values, totals };
 }
 
+/** Seconds a video keeps running after the last sort: enough for the jingle to ring out. */
+function finishTail(count) {
+  return Math.max(FINISH_TAIL, finishSeconds(S.synth, count));
+}
+
 /** Operations per second that make the slowest racer fill the length of the video. */
 function plannedRate(totals, seconds) {
   // the sort ends a little early, so that the final chord has time to ring out
-  return fitRate(Math.max(...totals), seconds - FINISH_TAIL, 1);
+  return fitRate(Math.max(...totals), seconds - finishTail(totals.length), 1);
 }
 
 /** Operations the slowest racer still has to do. */
@@ -1347,7 +1552,7 @@ function setAutoPace() {
     const elapsed = (nowMs() - video.start) / 1000;
     const rest = remainingOps(video);
     video.done = rest === 0;
-    if (rest > 0) video.rate = video.untilDone ? video.rate0 : fitRate(rest, video.seconds - FINISH_TAIL - elapsed);
+    if (rest > 0) video.rate = video.untilDone ? video.rate0 : fitRate(rest, video.seconds - video.tail - elapsed);
   } else {
     video.rate = 0;
     video.done = false;
@@ -1389,6 +1594,7 @@ function startRecording() {
     bg: getBackground(S.bg),
     // operations per second: the automatic pace, or the one set by hand
     rate0,
+    tail: finishTail(runs.length),
     done: false,
     untilDone: !S.videoDur,
     acc: 0,
@@ -1430,7 +1636,7 @@ function recordFrame(now) {
   v.last = now;
   // a pace that was slowed down by hand needs a longer video: "until sorted" waits for it
   if (v.untilDone) {
-    const need = elapsed + remainingOps(v) / v.rate + FINISH_TAIL + 1;
+    const need = elapsed + remainingOps(v) / v.rate + v.tail + 1;
     if (need > v.seconds) v.seconds = need;
   }
   v.acc += v.rate * dt;
@@ -1470,7 +1676,7 @@ function recordFrame(now) {
   }
   if (allDone && !v.doneAt) v.doneAt = elapsed;
   // "until the sort is done" also waits for the jingle to finish
-  const tailDone = allDone && elapsed - v.doneAt >= FINISH_TAIL;
+  const tailDone = allDone && elapsed - v.doneAt >= v.tail;
   if (shouldStopRecording({ frames: v.frames, elapsed, seconds: v.seconds, allDone: tailDone, untilDone: v.untilDone })) {
     finishRecording();
   }
@@ -1542,6 +1748,7 @@ function applyLang() {
   renderOrders();
   renderQuickCounts();
   renderVoices();
+  renderSynth();
   renderDurations();
   relabelRacers();
   renderDuel();
@@ -1701,8 +1908,15 @@ function bind() {
     const button = e.target.closest('[data-mode]');
     if (button) setMode(button.dataset.mode === 'battle');
   });
-  $('#duel-a').addEventListener('change', (e) => chooseRacer(0, e.target.value));
-  $('#duel-b').addEventListener('change', (e) => chooseRacer(1, e.target.value));
+  // the Battle tab lists every racer: two in the markup, up to seven more built by renderDuel
+  $('#duel').addEventListener('change', (e) => {
+    const select = e.target.closest('select');
+    if (select) chooseRacer(Number(select.dataset.index), select.value);
+  });
+  $('#duel').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-remove]');
+    if (button) removeRacer(Number(button.dataset.remove));
+  });
   $('#btn-swap').addEventListener('click', swapRacers);
   $('#btn-add-rival').addEventListener('click', () => {
     if (S.rivals.length >= LIMITS.maxRivals) return;
@@ -1733,6 +1947,75 @@ function bind() {
     if (file) loadPhoto(file);
   });
   $('#btn-photo-clear').addEventListener('click', clearPhoto);
+
+  // a sound of your own: the voice, every operation, the jingle
+  for (const [id, key, toValue, outId, format] of SYNTH_FIELDS) {
+    const input = $(`#${id}`);
+    const onInput = () => {
+      updateSynth((s) => {
+        s[key] = toValue(input.value);
+      });
+      if (outId) $(`#${outId}`).textContent = format(input.value);
+      useCustomVoice();
+    };
+    input.addEventListener('input', onInput);
+    input.addEventListener('change', onInput);
+  }
+  for (const [id, key, toValue, outId, format] of FINISH_FIELDS) {
+    const input = $(`#${id}`);
+    const onInput = () => {
+      updateSynth((s) => {
+        s.finish[key] = toValue(input.value);
+      });
+      if (outId) $(`#${outId}`).textContent = format(input.value);
+    };
+    input.addEventListener('input', onInput);
+    input.addEventListener('change', onInput);
+  }
+  $('#synth-ops').addEventListener('input', (e) => {
+    const input = e.target;
+    const kind = input.dataset.opOn || input.dataset.opVol || input.dataset.opShift;
+    if (!kind) return;
+    updateSynth((s) => {
+      const op = s.ops[kind];
+      if (input.dataset.opOn) op.on = input.checked;
+      else if (input.dataset.opVol) op.vol = Number(input.value);
+      else op.shift = Number(input.value);
+    });
+    if (input.dataset.opVol) input.nextElementSibling.textContent = `${input.value}%`;
+    useCustomVoice();
+  });
+  $('#synth-finish-on').addEventListener('change', (e) => {
+    updateSynth((s) => {
+      s.finish.on = e.target.checked;
+    });
+  });
+  $('#jingle').addEventListener('click', (e) => {
+    const cell = e.target.closest('.jingle-cell');
+    if (!cell) return;
+    const semi = Number(cell.dataset.semi);
+    updateSynth((s) => {
+      const f = s.finish;
+      // the first click in the grid already makes the jingle yours
+      f.on = true;
+      if (cell.dataset.chord) {
+        f.chord = f.chord.includes(semi) ? f.chord.filter((x) => x !== semi) : [...f.chord, semi];
+      } else {
+        const step = Number(cell.dataset.step);
+        f.melody[step] = f.melody[step] === semi ? null : semi;
+      }
+    });
+    $('#synth-finish-on').checked = true;
+    renderJingle();
+  });
+  $('#btn-synth-ops').addEventListener('click', () => previewSound('ops'));
+  $('#btn-synth-finish').addEventListener('click', () => previewSound('finish'));
+  $('#btn-synth-reset').addEventListener('click', () => {
+    S.synth = sanitizeSynth();
+    if (sound) sound.setSynth(S.synth);
+    renderSynth();
+    save();
+  });
 
   $('#btn-record').addEventListener('click', startRecording);
   // the pace of the recording, in operations per second — also while it runs

@@ -1,17 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { Sound, VOICES, VOICE_BY_ID, valueToFreq } from '../js/sound.js';
+import {
+  Sound,
+  VOICES,
+  VOICE_BY_ID,
+  CUSTOM_VOICE,
+  WAVES,
+  SCALE_IDS,
+  OP_KINDS,
+  JINGLE_ROWS,
+  JINGLE_STEPS,
+  DEFAULT_SYNTH,
+  FINISH_SECONDS,
+  valueToFreq,
+  synthFreq,
+  sanitizeSynth,
+  makeVoiceDef,
+  semisToHz,
+  noteName,
+  finishSeconds,
+} from '../js/sound.js';
 import { EV } from '../js/algorithms.js';
 import { mockAudioContext } from './helpers.js';
 
 const values = [5, 2, 9, 1, 7, 3];
 
-test('four voices with names in both languages', () => {
+test('five voices with names in both languages: four ready ones and one of your own', () => {
   assert.deepEqual(
     VOICES.map((v) => v.id),
-    ['pure', 'piano', 'glass', 'retro'],
+    ['pure', 'piano', 'glass', 'retro', 'custom'],
   );
+  assert.equal(CUSTOM_VOICE, 'custom');
   for (const v of VOICES) {
     assert.ok(v.name.ru && v.name.en);
     assert.equal(VOICE_BY_ID[v.id], v);
@@ -246,4 +266,363 @@ test('mixer controls', () => {
   assert.equal(bare.tail, bare.master, 'works without a compressor');
   assert.ok(bare.master.outputs.includes(bare.ctx.destination));
   assert.equal(bare.stream.id, 'audio-stream');
+});
+
+/* ------------------------------------------------------------------ */
+/* a sound of your own                                                 */
+/* ------------------------------------------------------------------ */
+
+const mains = (ctx) => ctx.nodes.filter((n) => n.kind === 'osc' && typeof n.onended === 'function');
+const envelopes = (ctx) => ctx.nodes.filter((n) => n.kind === 'gain' && n.gain.events.length === 3);
+
+test('the settings of a custom sound are completed, clamped and never shared', () => {
+  assert.deepEqual(sanitizeSynth(undefined), sanitizeSynth({}));
+  assert.deepEqual(sanitizeSynth(null), sanitizeSynth(DEFAULT_SYNTH));
+  assert.deepEqual(sanitizeSynth('garbage'), sanitizeSynth(DEFAULT_SYNTH));
+  assert.deepEqual(sanitizeSynth(42), sanitizeSynth(DEFAULT_SYNTH));
+  assert.deepEqual(WAVES, ['sine', 'triangle', 'square', 'sawtooth']);
+  assert.deepEqual(SCALE_IDS, ['auto', 'penta', 'major', 'chromatic', 'none']);
+  assert.deepEqual(OP_KINDS, ['compare', 'swap', 'set', 'read', 'mark']);
+  assert.equal(JINGLE_STEPS, 7);
+  assert.equal(DEFAULT_SYNTH.finish.on, false, 'the built-in jingle is used until one is made');
+
+  // the result is always a fresh object: editing it never changes the defaults
+  const a = sanitizeSynth();
+  a.ops.swap.vol = 1;
+  a.finish.melody[0] = 12;
+  a.finish.chord.push(2);
+  assert.equal(sanitizeSynth().ops.swap.vol, 80);
+  assert.equal(sanitizeSynth().finish.melody[0], -5);
+  assert.deepEqual(sanitizeSynth().finish.chord, [12, 7, 4, 0]);
+  assert.notEqual(sanitizeSynth().ops, sanitizeSynth().ops);
+
+  const s = sanitizeSynth({
+    wave: 'square',
+    octave: 2,
+    attack: -1,
+    dur: 99,
+    low: 1,
+    range: 9,
+    scale: 'major',
+    ops: { read: { on: false, vol: 500, shift: -40 }, swap: { shift: 3.6 }, nope: { on: false } },
+    finish: {
+      on: true,
+      wave: 'sawtooth',
+      dur: 9,
+      gap: 0,
+      level: 300,
+      melody: [7, 1, 'x', 4, 12, null],
+      chord: [0, 0, 4, 99, -5],
+    },
+  });
+  assert.equal(s.wave, 'square');
+  assert.equal(s.octave, 1);
+  assert.equal(s.attack, 0.001);
+  assert.equal(s.dur, 1.2);
+  assert.equal(s.low, 55);
+  assert.equal(s.range, 4);
+  assert.equal(s.scale, 'major');
+  assert.deepEqual(Object.keys(s.ops), OP_KINDS);
+  assert.deepEqual(s.ops.read, { on: false, vol: 100, shift: -12 });
+  assert.deepEqual(s.ops.swap, { on: true, vol: 80, shift: 4 });
+  assert.deepEqual(s.ops.compare, DEFAULT_SYNTH.ops.compare);
+  assert.deepEqual(s.finish, {
+    on: true,
+    wave: 'sawtooth',
+    dur: 2.5,
+    gap: 0.04,
+    level: 100,
+    melody: [7, null, null, 4, 12, null, null],
+    chord: [4, 0, -5],
+  });
+  assert.deepEqual(sanitizeSynth(s), s, 'clean settings stay as they are');
+
+  // junk where objects are expected
+  for (const junk of [
+    { ops: 5, finish: 'x' },
+    { ops: [1], finish: [] },
+    { ops: { swap: 3 }, finish: { melody: 'x', chord: 7 } },
+    { wave: 'nope', scale: 'nope', ops: { set: { on: 'yes', vol: 'x', shift: null } }, finish: { on: 1, wave: 0 } },
+  ]) {
+    assert.deepEqual(sanitizeSynth(junk), sanitizeSynth(DEFAULT_SYNTH), JSON.stringify(junk));
+  }
+  // numbers may come as strings; blanks, booleans and objects mean "not set"
+  const t = sanitizeSynth({ dur: '0.5', low: '220', range: '2', octave: '0.5', ops: { mark: { vol: '30', shift: '7' } } });
+  assert.equal(t.dur, 0.5);
+  assert.equal(t.low, 220);
+  assert.equal(t.range, 2);
+  assert.equal(t.octave, 0.5);
+  assert.deepEqual(t.ops.mark, { on: true, vol: 30, shift: 7 });
+  for (const blank of ['', '  ', true, false, null, {}, []]) {
+    assert.equal(sanitizeSynth({ dur: blank }).dur, DEFAULT_SYNTH.dur, String(blank));
+  }
+});
+
+test('the pitch of a custom voice follows its own range and scale', () => {
+  const base = sanitizeSynth();
+  const step = (f) => Math.round((((12 * Math.log2(f / 110)) % 12) + 12) % 12);
+  const inScale = (synth, n, scale) => {
+    let last = 0;
+    for (let v = 1; v <= n; v++) {
+      const f = synthFreq(synth, v, n);
+      assert.ok(scale.includes(step(f)), `n=${n} v=${v}: ${step(f)} semitones`);
+      assert.ok(f >= last, 'the pitch never falls');
+      last = f;
+    }
+  };
+  assert.equal(synthFreq(base, 1, 1), 110);
+  assert.equal(synthFreq(base, 5, 1), 110);
+  assert.equal(synthFreq(base, 1, 200), 110);
+  assert.ok(Math.abs(synthFreq(base, 200, 200) - 110 * 2 ** 3.2) < 1e-6, 'big arrays are continuous');
+  assert.equal(synthFreq(undefined, 1, 100), 110);
+  inScale(base, 32, [0, 2, 4, 7, 9]);
+  inScale(sanitizeSynth({ scale: 'penta' }), 200, [0, 2, 4, 7, 9]);
+  inScale(sanitizeSynth({ scale: 'major' }), 64, [0, 2, 4, 5, 7, 9, 11]);
+  inScale(sanitizeSynth({ scale: 'chromatic' }), 64, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  const free = sanitizeSynth({ scale: 'none', low: 220, range: 1 });
+  assert.equal(synthFreq(free, 1, 64), 220);
+  assert.equal(synthFreq(free, 64, 64), 440);
+  assert.equal(synthFreq(free, 3, 1), 220);
+  assert.ok(synthFreq(sanitizeSynth({ scale: 'none' }), 1, 200) <= synthFreq(sanitizeSynth({ scale: 'none' }), 200, 200));
+});
+
+test('the notes of the jingle editor', () => {
+  assert.deepEqual(
+    JINGLE_ROWS.map(noteName),
+    ['C6', 'A5', 'G5', 'E5', 'D5', 'C5', 'A4', 'G4'],
+  );
+  assert.equal(noteName(-12), 'C4');
+  assert.equal(noteName(-1), 'B4');
+  assert.equal(noteName(1), 'C#5');
+  assert.equal(semisToHz(0), 523.25);
+  assert.ok(Math.abs(semisToHz(12) - 1046.5) < 1e-9);
+  assert.ok(Math.abs(semisToHz(-5) - 392) < 0.01, 'G4');
+  assert.ok(Math.abs(semisToHz(7) - 783.99) < 0.01);
+});
+
+test('the definition of a custom voice', () => {
+  const def = makeVoiceDef({ wave: 'square', octave: 0, dur: 0.03, attack: 0.08 });
+  assert.equal(def.level, 0.42, 'a square wave is kept quiet');
+  assert.equal(def.dur, 0.03);
+  assert.equal(def.attack, 0.015, 'a long attack on a very short note is cut');
+  const ctx = mockAudioContext();
+  const main = def.build(ctx, ctx.createGain(), 440, 0);
+  assert.equal(main.type, 'square');
+  assert.equal(ctx.nodes.filter((n) => n.kind === 'osc').length, 1, 'no octave when its level is zero');
+  const full = makeVoiceDef({ wave: 'triangle', octave: 0.5 });
+  const ctx2 = mockAudioContext();
+  const main2 = full.build(ctx2, ctx2.createGain(), 440, 0);
+  assert.equal(main2.type, 'triangle');
+  const oscs = ctx2.nodes.filter((n) => n.kind === 'osc');
+  assert.equal(oscs.length, 2);
+  assert.deepEqual(
+    oscs.map((o) => o.frequency.value),
+    [440, 880],
+  );
+  // the first gain is the output the test passed in, the second one belongs to the octave
+  assert.equal(ctx2.nodes.filter((n) => n.kind === 'gain' && n.gain.events.length === 0).pop().gain.value, 0.25);
+  for (const wave of WAVES) assert.equal(makeVoiceDef({ wave }).level > 0, true);
+});
+
+test('the custom voice plays every operation its own way', () => {
+  let clock = 0;
+  const ctx = mockAudioContext();
+  const snd = new Sound(ctx, {
+    clock: () => clock,
+    synth: {
+      wave: 'square',
+      octave: 0,
+      ops: { compare: { shift: 12 }, swap: { vol: 40 }, read: { on: false }, mark: { shift: -12, vol: 10 } },
+    },
+  });
+  snd.setVoice('custom');
+  assert.equal(snd.custom, true);
+  const f = (v) => valueToFreq(v, values.length);
+
+  // a comparison: one octave up
+  assert.equal(snd.event(EV.COMPARE, values, 0, 0), true);
+  assert.equal(snd.notes, 1);
+  assert.equal(mains(ctx)[0].type, 'square');
+  assert.ok(Math.abs(mains(ctx)[0].frequency.value - f(values[0]) * 2) < 1e-6);
+  clock = 100;
+  assert.equal(snd.event(EV.COMPARE, values, 0, 1), true);
+  assert.equal(snd.notes, 3, 'the second element joins');
+  assert.ok(Math.abs(mains(ctx)[2].frequency.value - f(values[1]) * 2) < 1e-6);
+  clock = 130;
+  assert.equal(snd.event(EV.COMPARE, values, 0, 1), true);
+  assert.equal(snd.notes, 4, 'too soon for the second element again');
+
+  // a swap: both elements, quieter
+  clock = 260;
+  assert.equal(snd.event(EV.SWAP, values, 0, 1), true);
+  assert.equal(snd.notes, 6);
+  const env = envelopes(ctx);
+  assert.equal(env.length, 6, 'one envelope per note');
+  assert.ok(Math.abs(env[4].gain.events[1][1] - 0.4 * 0.42) < 1e-9, '40% of a square wave');
+  assert.ok(env[5].gain.events[1][1] < env[4].gain.events[1][1], 'the second element is a little quieter');
+  assert.ok(Math.abs(mains(ctx)[4].frequency.value - f(values[0])) < 1e-9, 'no shift');
+  assert.ok(Math.abs(mains(ctx)[5].frequency.value - f(values[1])) < 1e-9);
+
+  // a read: switched off
+  clock = 400;
+  assert.equal(snd.event(EV.READ, values, 0, 0), false);
+  assert.equal(snd.notes, 6);
+
+  // a write: the default loudness
+  assert.equal(snd.event(EV.SET, values, 2, 0), true);
+  assert.equal(snd.notes, 7);
+  assert.ok(Math.abs(envelopes(ctx)[6].gain.events[1][1] - 0.7 * 0.42) < 1e-9);
+
+  // a mark: the octave above, shifted down an octave again
+  clock = 600;
+  assert.equal(snd.event(EV.MARK, values, 2, 0), true);
+  assert.ok(Math.abs(mains(ctx)[7].frequency.value - f(values[2])) < 1e-9);
+  assert.ok(Math.abs(envelopes(ctx)[7].gain.events[1][1] - 0.1 * 0.42) < 1e-9);
+  clock = 800;
+  assert.equal(snd.event(EV.MARKRANGE, values, 2, 4), true);
+  assert.equal(snd.notes, 9);
+
+  // loudness zero is silence too, and unknown events play nothing
+  snd.setSynth({ ops: { swap: { vol: 0 } } });
+  clock = 1000;
+  assert.equal(snd.event(EV.SWAP, values, 0, 1), false);
+  assert.equal(snd.event(42, values, 0, 1), false);
+  assert.equal(snd.event(EV.COMPARE, values, 9, 1), false, 'index out of range');
+  assert.equal(snd.notes, 9);
+
+  // a built-in voice is not affected by any of it
+  const plain = new Sound(mockAudioContext(), { clock: () => 1000, synth: { wave: 'sawtooth', ops: { read: { on: false } } } });
+  plain.setVoice('pure');
+  assert.equal(plain.event(EV.READ, values, 0, 0), true);
+  assert.equal(mains(plain.ctx)[0].type, 'sine');
+});
+
+test('a jingle of your own: the melody step by step, then the chord', () => {
+  const ctx = mockAudioContext();
+  const snd = new Sound(ctx, {
+    synth: {
+      finish: { on: true, wave: 'triangle', dur: 0.5, gap: 0.2, level: 80, melody: [0, null, 7, 12, null, null, null], chord: [4, 0] },
+    },
+  });
+  assert.equal(snd.complete(0, 1, true), true);
+  assert.equal(snd.notes, 5, 'three notes of the melody and a chord of two');
+  const notes = mains(ctx);
+  assert.deepEqual(
+    notes.map((o) => o.frequency.value),
+    [0, 7, 12, 4, 0].map(semisToHz),
+  );
+  assert.ok(notes.every((o) => o.type === 'triangle'));
+  // a rest keeps its beat: the notes stay on steps 1, 3 and 4
+  assert.ok(Math.abs(notes[1].startAt - notes[0].startAt - 0.4) < 1e-9);
+  assert.ok(Math.abs(notes[2].startAt - notes[0].startAt - 0.6) < 1e-9);
+  // the chord follows the last note
+  assert.ok(Math.abs(notes[3].startAt - notes[0].startAt - 0.8) < 1e-9);
+  assert.equal(notes[3].startAt, notes[4].startAt);
+  assert.ok(notes.every((o) => Math.abs(o.stopAt - o.startAt - 0.53) < 1e-9), 'they ring for the chosen length');
+  const env = envelopes(ctx);
+  assert.ok(Math.abs(env[0].gain.events[1][1] - 0.8 * 0.8 * 0.9) < 1e-9, '80% of a triangle wave');
+  assert.ok(env[3].gain.events[1][1] < env[0].gain.events[1][1], 'the chord is softer');
+
+  // in a battle every racer plays the next note of the melody, the last one the chord
+  const battle = new Sound(mockAudioContext(), { synth: { finish: { on: true, melody: [0, 4, null, null, null, null, null], chord: [7] } } });
+  assert.equal(battle.complete(0, 3, false), true);
+  assert.equal(battle.complete(1, 3, false), true);
+  assert.equal(battle.complete(2, 3, true), true);
+  assert.deepEqual(
+    mains(battle.ctx).map((o) => o.frequency.value),
+    [0, 4, 0, 7].map(semisToHz),
+    'the melody starts over after its two notes',
+  );
+
+  // a melody of rests is not a jingle: nothing to play until the chord
+  const silent = new Sound(mockAudioContext(), { synth: { finish: { on: true, melody: [null, null, null, null, null, null, null], chord: [] } } });
+  assert.equal(silent.complete(0, 1, true), true);
+  assert.equal(silent.notes, 0);
+  const quiet = new Sound(mockAudioContext(), { synth: { finish: { on: true, melody: [0, null, null, null, null, null, null], chord: [0] } } });
+  quiet.complete(0, 2, false);
+  assert.equal(quiet.notes, 1, 'no chord before the last racer');
+  // switched off: the built-in jingle
+  const off = new Sound(mockAudioContext(), { synth: { finish: { on: false, melody: [12, 12, 12, 12, 12, 12, 12] } } });
+  off.complete(0, 1, true);
+  assert.deepEqual(
+    mains(off.ctx).map((o) => o.frequency.value),
+    [392, 523.25, 659.25, 783.99, 523.25, 659.25, 783.99, 1046.5],
+  );
+  // it needs a running context and the sound switch, like every other sound
+  const asleep = new Sound(mockAudioContext({ state: 'suspended' }), { synth: { finish: { on: true } } });
+  assert.equal(asleep.complete(0, 1, true), false);
+  const muted = new Sound(mockAudioContext(), { synth: { finish: { on: true } } });
+  muted.enabled = false;
+  assert.equal(muted.complete(0, 1, true), false);
+  assert.equal(muted.notes, 0);
+});
+
+test('how long a jingle rings', () => {
+  assert.equal(FINISH_SECONDS, 1.3);
+  assert.equal(finishSeconds(undefined), 1.3);
+  assert.equal(finishSeconds(DEFAULT_SYNTH), 1.3);
+  assert.equal(finishSeconds({ finish: { on: false, dur: 2.5, gap: 0.3 } }), 1.3, 'the built-in jingle is used');
+  const solo = finishSeconds({ finish: { on: true, dur: 0.5, gap: 0.2, melody: [0, null, 7, null, null, null, null] } });
+  assert.ok(Math.abs(solo - 1.1) < 1e-9, 'three steps of 0.2 s and 0.5 s of chord');
+  assert.ok(Math.abs(finishSeconds({ finish: { on: true, dur: 0.5, gap: 0.2 } }, 4) - 0.62) < 1e-9, 'a battle: the chord right away');
+  assert.ok(Math.abs(finishSeconds({ finish: { on: true, dur: 0.5, gap: 0.2, melody: [null, null, null, null, null, null, null] } }) - 0.5) < 1e-9);
+});
+
+test('the Sound tab can listen to the sound of your own', () => {
+  const ctx = mockAudioContext();
+  const snd = new Sound(ctx, { synth: { wave: 'sawtooth' } });
+  snd.setVoice('retro');
+  snd.enabled = false;
+  assert.equal(snd.previewOps(), true, 'it works with the sound switched off');
+  assert.equal(snd.notes, 12);
+  const oscs = ctx.nodes.filter((n) => n.kind === 'osc');
+  assert.ok(oscs.every((o) => o.type === 'sawtooth'), 'the custom voice, whatever voice is selected');
+  assert.equal(oscs.length, 24, 'every note with its octave');
+  let last = 0;
+  for (const o of mains(ctx)) {
+    assert.ok(o.frequency.value >= last, 'a rising run');
+    last = o.frequency.value;
+  }
+  assert.equal(snd.previewFinish(), true);
+  assert.equal(snd.notes, 20, 'the built-in jingle while the custom one is off');
+
+  // new settings are used at once, and the mixer keeps its own copy
+  const next = sanitizeSynth({
+    wave: 'triangle',
+    finish: { on: true, wave: 'square', melody: [0, null, null, null, null, null, null], chord: [] },
+  });
+  snd.setSynth(next);
+  next.wave = 'sine';
+  assert.equal(snd.synth.wave, 'triangle');
+  assert.equal(snd.previewFinish(), true);
+  assert.equal(snd.notes, 21, 'one note, no chord');
+  assert.equal(mains(ctx).at(-1).type, 'square', 'the jingle has a waveform of its own');
+  assert.equal(snd.previewOps(), true);
+  assert.equal(snd.notes, 33);
+  assert.equal(mains(ctx).at(-1).type, 'triangle');
+  snd.setSynth(undefined);
+  assert.equal(snd.synth.wave, 'sine');
+
+  const asleep = new Sound(mockAudioContext({ state: 'suspended' }));
+  assert.equal(asleep.previewOps(), false);
+  assert.equal(asleep.previewFinish(), false);
+  assert.equal(asleep.notes, 0);
+});
+
+test('the mixer remembers the voice and the settings it was given', () => {
+  const snd = new Sound(mockAudioContext(), { synth: { wave: 'square' } });
+  assert.equal(snd.custom, false);
+  assert.equal(snd.synth.wave, 'square');
+  assert.deepEqual(snd.synth, sanitizeSynth({ wave: 'square' }));
+  snd.setVoice('custom');
+  assert.equal(snd.custom, true);
+  snd.setVoice('nope');
+  assert.equal(snd.voiceId, 'custom', 'an unknown voice changes nothing');
+  const custom = snd.voiceDef();
+  assert.equal(custom, snd.voiceDef(true), 'the definition of the custom voice is built once');
+  snd.setVoice('pure');
+  assert.equal(snd.voiceDef(), snd.voiceDef(), 'the ready voices are always the same objects');
+  assert.notEqual(snd.voiceDef(), custom);
+  snd.setSynth({ wave: 'sine' });
+  assert.notEqual(snd.voiceDef(true), custom, 'new settings, new definition');
 });

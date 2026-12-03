@@ -77,12 +77,13 @@
         </label>
       </div>
 
+      <p class="stats-title" data-i18n="allRacers">Total across all racers</p>
       <div class="stats" id="stats">
         <div class="stat"><span class="stat-v" id="st-comparisons">0</span><span class="stat-k" data-i18n="comparisons">Comparisons</span></div>
         <div class="stat"><span class="stat-v" id="st-swaps">0</span><span class="stat-k" data-i18n="swaps">Swaps</span></div>
         <div class="stat"><span class="stat-v" id="st-writes">0</span><span class="stat-k" data-i18n="writes">Writes</span></div>
         <div class="stat"><span class="stat-v" id="st-reads">0</span><span class="stat-k" data-i18n="reads">Reads</span></div>
-        <div class="stat"><span class="stat-v" id="st-ops">0</span><span class="stat-k" data-i18n="ops">Operations</span></div>
+        <div class="stat total"><span class="stat-v" id="st-ops">0</span><span class="stat-k" data-i18n="ops">Operations</span></div>
         <div class="stat"><span class="stat-v" id="st-time">0.0 s</span><span class="stat-k" data-i18n="time">Time</span></div>
       </div>
       <p class="hint warn" id="cap-hint" hidden></p>
@@ -169,19 +170,26 @@
       <section class="tab" id="tab-battle" role="tabpanel" hidden>
         <h3 data-i18n="battle">Algorithm battle</h3>
         <p class="hint" data-i18n="battleHint"></p>
-        <div class="duel">
-          <label class="duel-row">
+        <div class="duel" id="duel">
+          <div class="duel-row">
             <span class="racer-num">1</span>
-            <select id="duel-a" class="racer-alg" data-i18n-title="racer1"></select>
-          </label>
+            <select id="duel-a" class="racer-alg" data-index="0" data-i18n-title="racer1"></select>
+            <button class="racer-remove" type="button" data-remove="0" data-i18n-title="removeRival" aria-label="Remove racer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+          </div>
           <div class="duel-row">
             <span class="racer-num">2</span>
-            <select id="duel-b" class="racer-alg" data-i18n-title="racer2"></select>
+            <select id="duel-b" class="racer-alg" data-index="1" data-i18n-title="racer2"></select>
             <button id="btn-swap" class="btn small" type="button" data-i18n="swap">Swap</button>
+            <button class="racer-remove" type="button" data-remove="1" data-i18n-title="removeRival" aria-label="Remove racer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
           </div>
+          <!-- racers 3…9 are added here -->
+          <div class="duel-more" id="duel-more"></div>
         </div>
         <p class="hint" data-i18n="battlePick"></p>
-        <button id="btn-add-rival" class="btn small" type="button" data-i18n="addRival">Add rival</button>
+        <div class="row">
+          <button id="btn-add-rival" class="btn small" type="button" data-i18n="addRival">Add rival</button>
+          <span class="duel-count" id="racer-count"></span>
+        </div>
 
         <h3 data-i18n="shape">Shape</h3>
         <div class="shape-grid" id="shapes-battle"></div>
@@ -205,6 +213,94 @@
           <output id="volume-out">70%</output>
         </label>
         <p class="hint" data-i18n="soundHint"></p>
+
+        <h3 data-i18n="ownSound">Your sound</h3>
+        <p class="hint" data-i18n="ownSoundHint"></p>
+
+        <h4 data-i18n="synthOps">Operations</h4>
+        <div class="synth">
+          <label class="field">
+            <span data-i18n="wave">Wave</span>
+            <select id="synth-wave">
+              <option value="sine" data-i18n="wave_sine">Sine</option>
+              <option value="triangle" data-i18n="wave_triangle">Triangle</option>
+              <option value="square" data-i18n="wave_square">Square</option>
+              <option value="sawtooth" data-i18n="wave_sawtooth">Sawtooth</option>
+            </select>
+          </label>
+          <label class="field">
+            <span data-i18n="scale">Scale</span>
+            <select id="synth-scale">
+              <option value="auto" data-i18n="scale_auto">Auto</option>
+              <option value="penta" data-i18n="scale_penta">Pentatonic</option>
+              <option value="major" data-i18n="scale_major">Major</option>
+              <option value="chromatic" data-i18n="scale_chromatic">Chromatic</option>
+              <option value="none" data-i18n="scale_none">None</option>
+            </select>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="octave">Octave</span>
+            <input id="synth-octave" type="range" min="0" max="100" step="1" value="30">
+            <output id="synth-octave-out">30%</output>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="attack">Attack</span>
+            <input id="synth-attack" type="range" min="1" max="80" step="1" value="4">
+            <output id="synth-attack-out">4 ms</output>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="length">Length</span>
+            <input id="synth-dur" type="range" min="30" max="1200" step="10" value="170">
+            <output id="synth-dur-out">170 ms</output>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="lowNote">Lowest note</span>
+            <input id="synth-low" type="range" min="55" max="440" step="1" value="110">
+            <output id="synth-low-out">110 Hz</output>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="range">Range</span>
+            <input id="synth-range" type="range" min="10" max="40" step="1" value="32">
+            <output id="synth-range-out">3.2 oct</output>
+          </label>
+        </div>
+        <div class="ops" id="synth-ops"></div>
+        <div class="row">
+          <button id="btn-synth-ops" class="btn small" type="button" data-i18n="listenOps">▶ Listen to operations</button>
+        </div>
+
+        <h4 data-i18n="synthFinish">Finish</h4>
+        <label class="check">
+          <input id="synth-finish-on" type="checkbox">
+          <span data-i18n="ownFinish">Your own finish jingle</span>
+        </label>
+        <div class="jingle" id="jingle"></div>
+        <p class="hint" data-i18n="finishHint"></p>
+        <div class="synth">
+          <label class="field">
+            <span data-i18n="wave">Wave</span>
+            <select id="synth-finish-wave">
+              <option value="sine" data-i18n="wave_sine">Sine</option>
+              <option value="triangle" data-i18n="wave_triangle">Triangle</option>
+              <option value="square" data-i18n="wave_square">Square</option>
+              <option value="sawtooth" data-i18n="wave_sawtooth">Sawtooth</option>
+            </select>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="length">Length</span>
+            <input id="synth-finish-dur" type="range" min="150" max="2500" step="50" value="900">
+            <output id="synth-finish-dur-out">900 ms</output>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="tempo">Tempo</span>
+            <input id="synth-finish-gap" type="range" min="40" max="300" step="10" value="90">
+            <output id="synth-finish-gap-out">90 ms</output>
+          </label>
+        </div>
+        <div class="row">
+          <button id="btn-synth-finish" class="btn small" type="button" data-i18n="listenFinish">▶ Listen to the finish</button>
+          <button id="btn-synth-reset" class="btn small" type="button" data-i18n="resetSound">Reset sound</button>
+        </div>
       </section>
 
       <section class="tab" id="tab-video" role="tabpanel" hidden>

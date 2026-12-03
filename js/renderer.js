@@ -161,8 +161,10 @@ export function isSoftwareRenderer(makeContext = defaultWebGLContext) {
     if (!gl) return true;
     const info = typeof gl.getExtension === 'function' ? gl.getExtension('WEBGL_debug_renderer_info') : null;
     const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
-    const lose = typeof gl.getExtension === 'function' ? gl.getExtension('WEBGL_lose_context') : null;
-    if (lose) lose.loseContext();
+    // The probe context is not released with WEBGL_lose_context: that call waits
+    // for the GPU process, which can stall the whole page for many seconds
+    // while it is busy. Nothing else here uses WebGL, so the one context is
+    // simply left to the garbage collector.
     return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
   } catch {
     return false;

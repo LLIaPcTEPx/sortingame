@@ -76,6 +76,48 @@ test('the page has a mode switch, a battle setup, element glyphs and a live vide
   assert.match(app, /function setPace\(rate\)/);
 });
 
+test('the page shows all operations, lists up to nine racers and has a sound editor', () => {
+  // the total of all operations, also in a battle
+  assert.match(html, /id="st-ops"/);
+  assert.match(html, /class="stats-title"[^>]*data-i18n="allRacers"/);
+  assert.match(app, /function stageTotals\(\)/);
+  assert.match(app, /total\.ops \+= run\.ops/);
+  assert.match(app, /className: key === 'ops' \? 'stat total' : 'stat'/);
+  // a battle of up to nine
+  assert.match(html, /id="duel-more"/);
+  assert.match(html, /id="racer-count"/);
+  assert.match(app, /classList\.toggle\('dense', ids\.length >= 5\)/);
+  assert.match(app, /max: MAX_RACERS/);
+  // a sound of your own: the voice, every operation, the jingle
+  for (const id of [
+    'synth-wave',
+    'synth-scale',
+    'synth-octave',
+    'synth-attack',
+    'synth-dur',
+    'synth-low',
+    'synth-range',
+    'synth-ops',
+    'synth-finish-on',
+    'jingle',
+    'synth-finish-wave',
+    'synth-finish-dur',
+    'synth-finish-gap',
+    'btn-synth-ops',
+    'btn-synth-finish',
+    'btn-synth-reset',
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`), id);
+  }
+  assert.match(app, /function renderJingle\(\)/);
+  assert.match(app, /function previewSound\(kind\)/);
+  assert.match(app, /sound\.setSynth\(S\.synth\)/);
+  // the names of the operations are translated
+  for (const kind of ['compare', 'swap', 'set', 'read', 'mark']) {
+    for (const lang of LANGS) assert.ok(STRINGS[lang][`op_${kind}`], `${lang}: op_${kind}`);
+  }
+});
+
 test('every translated key used by the page or the script exists in both languages', () => {
   const keys = new Set();
   for (const m of html.matchAll(/data-i18n(?:-title)?="([^"]+)"/g)) keys.add(m[1]);

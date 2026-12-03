@@ -346,7 +346,7 @@ test('isSoftwareRenderer recognises software GL and plays safe without WebGL', (
   assert.equal(isSoftwareRenderer(() => gl('ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0)')), false);
   assert.equal(isSoftwareRenderer(() => gl('Apple GPU')), false);
   assert.equal(isSoftwareRenderer(() => gl('WebKit WebGL', { debug: false })), false, 'falls back to RENDERER');
-  assert.ok(lost, 'the probe context is released');
+  assert.equal(lost, false, 'the probe context is left to the garbage collector: releasing it can stall the page');
   assert.equal(isSoftwareRenderer(() => null), true, 'no WebGL at all: play safe');
   assert.equal(
     isSoftwareRenderer(() => {

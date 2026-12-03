@@ -6,12 +6,15 @@
  * @module state
  */
 
-import { ALG_BY_ID, ORDERS } from './algorithms.js';
+import { ALGORITHMS, ALG_BY_ID, ORDERS } from './algorithms.js';
 import { GRADIENT_BY_ID, CUSTOM_ID, DEFAULT_CUSTOM, normalizeStops, parseStops, serializeStops } from './gradients.js';
 import { SHAPE_BY_ID, GLYPH_BY_ID, DEFAULT_GLYPH } from './shapes.js';
 import { BACKGROUND_BY_ID } from './renderer.js';
-import { VOICE_BY_ID } from './sound.js';
+import { VOICE_BY_ID, DEFAULT_SYNTH, sanitizeSynth } from './sound.js';
 import { LANGS } from './i18n.js';
+
+/** How many algorithms can take part in a battle (the first one included). */
+export const MAX_RACERS = 9;
 
 export const LIMITS = Object.freeze({
   n: [4, 1024],
@@ -20,7 +23,7 @@ export const LIMITS = Object.freeze({
   spin: [0, 100],
   volume: [0, 100],
   speed: [0, 100],
-  maxRivals: 3,
+  maxRivals: MAX_RACERS - 1,
 });
 
 /** Selectable video lengths in seconds; 0 means "until the sort is done". */
@@ -42,6 +45,7 @@ export const DEFAULTS = Object.freeze({
   voice: 'pure',
   volume: 70,
   sound: false,
+  synth: DEFAULT_SYNTH,
   speed: 40,
   battle: false,
   rivals: ['merge'],
@@ -54,11 +58,32 @@ export const STORAGE_KEY = 'sortingame.v1';
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
 /** Good opponents for a new racer, in the order they are tried. */
-const RIVAL_PREFERENCE = ['merge', 'heap', 'insertion', 'shell', 'bubble', 'quick'];
+const RIVAL_PREFERENCE = [
+  'merge',
+  'heap',
+  'insertion',
+  'shell',
+  'bubble',
+  'quick',
+  'selection',
+  'comb',
+  'cocktail',
+  'gnome',
+  'tim',
+  'radix',
+  'counting',
+  'bucket',
+];
 
 /** An algorithm that none of the racers in `taken` uses yet. */
 export function nextRival(taken) {
-  return RIVAL_PREFERENCE.find((id) => !taken.includes(id)) || RIVAL_PREFERENCE[0];
+  return (
+    RIVAL_PREFERENCE.find((id) => !taken.includes(id)) ||
+    // the favourite list is used up: any other algorithm without a cap on the array size
+    ALGORITHMS.find((a) => !a.cap && !taken.includes(a.id))?.id ||
+    ALGORITHMS.find((a) => !taken.includes(a.id))?.id ||
+    RIVAL_PREFERENCE[0]
+  );
 }
 
 function toBool(v, fallback) {
@@ -103,6 +128,7 @@ export function sanitize(raw) {
     voice: pick(r.voice, (v) => !!VOICE_BY_ID[v], DEFAULTS.voice),
     volume: toInt(r.volume, LIMITS.volume, DEFAULTS.volume),
     sound: toBool(r.sound, DEFAULTS.sound),
+    synth: sanitizeSynth(r.synth),
     speed: toInt(r.speed, LIMITS.speed, DEFAULTS.speed),
     battle: toBool(r.battle, DEFAULTS.battle),
     rivals,
@@ -157,6 +183,10 @@ export function toQuery(state) {
   set('voice', s.voice, DEFAULTS.voice);
   set('vol', s.volume, DEFAULTS.volume);
   if (s.sound) q.set('sound', '1');
+  // a sound of your own travels with the link as JSON
+  if (JSON.stringify(s.synth) !== JSON.stringify(sanitizeSynth(DEFAULTS.synth))) {
+    q.set('synth', JSON.stringify(s.synth));
+  }
   set('speed', s.speed, DEFAULTS.speed);
   if (s.battle) {
     q.set('battle', '1');
@@ -198,6 +228,15 @@ export function fromQuery(search, base = DEFAULTS) {
     if (stops) raw.custom = { ...raw.custom, stops };
   }
   if (q.has('rev')) raw.custom = { ...raw.custom, reverse: q.get('rev') === '1' };
+  if (q.has('synth')) {
+    try {
+      const synth = JSON.parse(q.get('synth'));
+      // anything but an object is not a sound we can read: the one of the base settings stays
+      if (synth && typeof synth === 'object' && !Array.isArray(synth)) raw.synth = synth;
+    } catch {
+      /* not JSON at all */
+    }
+  }
   return sanitize(raw);
 }
 

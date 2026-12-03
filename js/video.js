@@ -9,6 +9,71 @@
 export const VIDEO_WIDTH = 1080;
 export const VIDEO_HEIGHT = 1920;
 
+/** The numbers under a racer in the video: the ones on the page plus the pace and the complexity. */
+export const VIDEO_STATS = ['comparisons', 'swaps', 'writes', 'reads', 'ops', 'rate', 'time', 'complexity'];
+
+/** The part of the frame racers may use: below the header, above the footer. */
+export const VIDEO_AREA = Object.freeze({ x: 40, y: 300, w: 1000, h: 1480 });
+
+/**
+ * How the caption under a racer is laid out. `statCols` columns of numbers,
+ * a title line or not, and the gaps around the box of the animation.
+ */
+const CAPTIONS = {
+  single: { statCols: 4, title: false, titleSize: 0, titleH: 0, label: 24, value: 34, rowPad: 14, boxGap: 18, rowGap: 0, aspect: 1.16 },
+  pair: { statCols: 4, title: true, titleSize: 30, titleH: 40, label: 20, value: 26, rowPad: 12, boxGap: 14, rowGap: 34, aspect: 0.6 },
+  quad: { statCols: 4, title: true, titleSize: 26, titleH: 36, label: 17, value: 22, rowPad: 10, boxGap: 14, rowGap: 38, aspect: 1.15 },
+  crowd: { statCols: 3, title: true, titleSize: 24, titleH: 32, label: 14, value: 18, rowPad: 8, boxGap: 12, rowGap: 16, aspect: 1.2 },
+};
+
+/**
+ * Where every racer goes in the 1080×1920 frame — one, two, three or up to
+ * nine of them.
+ *
+ * A racer gets a box for the animation and a strip under it for its caption,
+ * so that no text is ever drawn over the sorting itself. The header (title,
+ * subtitle) and the footer (progress bar, brand) keep clear of the boxes too.
+ * A row that is not full (3 or 5 racers in two columns, 7 or 8 in three) is
+ * centred.
+ *
+ * @param {number} count how many racers are recorded
+ * @returns {{box: number[], cap: number[], cols: number, title: boolean, titleSize: number, titleH: number, label: number, value: number, rowPad: number}[]}
+ */
+export function videoRegions(count) {
+  const n = Math.max(1, Math.floor(Number(count)) || 1);
+  const cols = n <= 2 ? 1 : n <= 4 ? 2 : 3;
+  const rows = Math.ceil(n / cols);
+  const spec = n === 1 ? CAPTIONS.single : n === 2 ? CAPTIONS.pair : cols === 2 ? CAPTIONS.quad : CAPTIONS.crowd;
+  const capH = spec.titleH + Math.ceil(VIDEO_STATS.length / spec.statCols) * (spec.label + spec.value + spec.rowPad);
+  const gapX = cols === 1 ? 0 : 20;
+  const boxW = Math.floor((VIDEO_AREA.w - gapX * (cols - 1)) / cols);
+  const free = VIDEO_AREA.h - rows * (spec.boxGap + capH) - (rows - 1) * spec.rowGap;
+  const boxH = Math.floor(Math.min(free / rows, boxW * spec.aspect));
+  const used = rows * (boxH + spec.boxGap + capH) + (rows - 1) * spec.rowGap;
+  const top = VIDEO_AREA.y + Math.floor((VIDEO_AREA.h - used) / 2);
+  const regions = [];
+  for (let k = 0; k < n; k++) {
+    const row = Math.floor(k / cols);
+    const inRow = row === rows - 1 ? n - cols * (rows - 1) : cols;
+    const pos = k - cols * row;
+    const rowW = inRow * boxW + (inRow - 1) * gapX;
+    const x = VIDEO_AREA.x + Math.floor((VIDEO_AREA.w - rowW) / 2) + pos * (boxW + gapX);
+    const y = top + row * (boxH + spec.boxGap + capH + spec.rowGap);
+    regions.push({
+      box: [x, y, boxW, boxH],
+      cap: [x, y + boxH + spec.boxGap, boxW, capH],
+      cols: spec.statCols,
+      title: spec.title,
+      titleSize: spec.titleSize,
+      titleH: spec.titleH,
+      label: spec.label,
+      value: spec.value,
+      rowPad: spec.rowPad,
+    });
+  }
+  return regions;
+}
+
 // Only formats with an explicit codec: browsers that report plain "video/mp4"
 // as supported but cannot encode H.264 (Chromium without proprietary codecs)
 // happily start such a recorder and then produce an empty file.
