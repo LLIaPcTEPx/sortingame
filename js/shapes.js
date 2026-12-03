@@ -13,6 +13,7 @@
  *   dim      number       opacity of elements that are not final yet
  *   k        number       element size multiplier (Size %)
  *   angle    number       rotation in radians (Spin)
+ *   glyph    string       how an element looks: a GLYPHS id (default "circle")
  *   photo    null | { canvas, cols, rows, tw, th }   picture tiles (Tiles only)
  *
  * @module shapes
@@ -20,6 +21,105 @@
 
 const TAU = Math.PI * 2;
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+
+/* ------------------------------------------------------------------ */
+/* element glyphs                                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * How the elements themselves look. Every layout made of dots or of bars
+ * draws this glyph; layouts whose elements are tiles, cells or wedges
+ * (tiles, sunburst, rose, hex) keep their own shape.
+ */
+export const GLYPHS = [
+  { id: 'circle', name: { ru: 'Круг', en: 'Circle' } },
+  { id: 'square', name: { ru: 'Квадрат', en: 'Square' } },
+  { id: 'triangle', name: { ru: 'Треугольник', en: 'Triangle' } },
+  { id: 'diamond', name: { ru: 'Ромб', en: 'Diamond' } },
+  { id: 'star', name: { ru: 'Звезда', en: 'Star' } },
+  { id: 'hexagon', name: { ru: 'Шестиугольник', en: 'Hexagon' } },
+];
+
+export const DEFAULT_GLYPH = 'circle';
+
+export const GLYPH_BY_ID = Object.fromEntries(GLYPHS.map((g) => [g.id, g]));
+
+const outline = (pts) => {
+  const vs = pts.map((p) => p[1]);
+  return { pts, top: Math.min(...vs), bottom: Math.max(...vs) };
+};
+
+const corners = (count, radius = 1, start = -Math.PI / 2) =>
+  Array.from({ length: count }, (_, k) => {
+    const a = start + (k * TAU) / count;
+    return [Math.cos(a) * radius, Math.sin(a) * radius];
+  });
+
+function starPoints() {
+  const pts = [];
+  for (let k = 0; k < 5; k++) {
+    const a = -Math.PI / 2 + (k * TAU) / 5;
+    pts.push([Math.cos(a) * 1.05, Math.sin(a) * 1.05 + 0.1]);
+    pts.push([Math.cos(a + TAU / 10) * 0.5, Math.sin(a + TAU / 10) * 0.5 + 0.1]);
+  }
+  return pts;
+}
+
+/**
+ * The polygonal glyphs as outlines that fit in the box [-1, 1]² — the
+ * bounding box of a round dot of radius 1. A glyph therefore never reaches
+ * further than a circle would, in any layout and at any size.
+ */
+const POLY = {
+  square: outline([
+    [-0.9, -0.9],
+    [0.9, -0.9],
+    [0.9, 0.9],
+    [-0.9, 0.9],
+  ]),
+  triangle: outline([
+    [0, -1],
+    [1, 1],
+    [-1, 1],
+  ]),
+  diamond: outline(corners(4)),
+  star: outline(starPoints()),
+  hexagon: outline(corners(6)),
+};
+
+/** A dot at `x, y` that a circle of radius `r` would fill. */
+function fillDot(ctx, glyph, x, y, r) {
+  const g = POLY[glyph];
+  ctx.beginPath();
+  if (!g) {
+    ctx.arc(x, y, r, 0, TAU);
+  } else {
+    const pts = g.pts;
+    ctx.moveTo(x + pts[0][0] * r, y + pts[0][1] * r);
+    for (let q = 1; q < pts.length; q++) ctx.lineTo(x + pts[q][0] * r, y + pts[q][1] * r);
+    ctx.closePath();
+  }
+  ctx.fill();
+}
+
+/**
+ * The glyph stretched over a box with half-sizes `rx`, `ry` around `x, y`.
+ * `c` / `sn` turn it: the local x axis then points along (c, sn).
+ */
+function fillBox(ctx, glyph, x, y, rx, ry, c = 1, sn = 0) {
+  const pts = (POLY[glyph] || POLY.square).pts;
+  ctx.beginPath();
+  for (let q = 0; q < pts.length; q++) {
+    const lx = pts[q][0] * rx;
+    const ly = pts[q][1] * ry;
+    const px = x + lx * c - ly * sn;
+    const py = y + lx * sn + ly * c;
+    if (q) ctx.lineTo(px, py);
+    else ctx.moveTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
 
 export const SHAPES = [
   { id: 'wheel', circular: true, name: { ru: 'Колесо', en: 'Wheel' } },
@@ -129,9 +229,7 @@ function drawDots(ctx, g, s, kMax) {
     const base = g.dot * (0.72 + (0.5 * s.values[i]) / n) * kk;
     ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
     ctx.fillStyle = hi ? s.hiColor : s.css[s.values[i]];
-    ctx.beginPath();
-    ctx.arc(cx + dx * c - dy * sn, cy + dx * sn + dy * c, hi ? Math.max(base * 1.35, base + 1) : base, 0, TAU);
-    ctx.fill();
+    fillDot(ctx, s.glyph, cx + dx * c - dy * sn, cy + dx * sn + dy * c, hi ? Math.max(base * 1.35, base + 1) : base);
   }
 }
 
@@ -149,6 +247,7 @@ const defs = {
       const off = (slot - bw) / 2;
       const r = Math.min(bw / 2, 7);
       const round = r >= 1.5 && hasRoundRect(ctx);
+      const poly = POLY[s.glyph];
       for (let i = 0; i < n; i++) {
         const v = s.values[i];
         const hh = (maxH * v) / n;
@@ -156,7 +255,11 @@ const defs = {
         const hi = s.hiMask[i];
         ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
         ctx.fillStyle = hi ? s.hiColor : s.css[v];
-        if (round) {
+        if (poly) {
+          // the glyph stands on the base line and reaches the top of the bar
+          const ry = hh / (poly.bottom - poly.top);
+          fillBox(ctx, s.glyph, x + bw / 2, base - poly.bottom * ry, bw / 2, ry);
+        } else if (round) {
           ctx.beginPath();
           ctx.roundRect(x, base - hh, bw, hh, [r, r, 0, 0]);
           ctx.fill();
@@ -182,9 +285,7 @@ const defs = {
         const hi = s.hiMask[i];
         ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
         ctx.fillStyle = hi ? s.hiColor : s.css[s.values[i]];
-        ctx.beginPath();
-        ctx.arc(cx, cy, hi ? rh : r, 0, TAU);
-        ctx.fill();
+        fillDot(ctx, s.glyph, cx, cy, hi ? rh : r);
       }
     },
   },
@@ -254,6 +355,23 @@ const defs = {
       const lh = Math.max(lw * 1.25, lw + 1.5);
       const span = R - r0;
       const a0 = -Math.PI / 2 + s.angle;
+      const poly = POLY[s.glyph];
+      if (poly) {
+        for (let i = 0; i < n; i++) {
+          const a = a0 + i * step;
+          const c = Math.cos(a);
+          const sn = Math.sin(a);
+          const r1 = r0 + (span * s.values[i]) / n;
+          const hi = s.hiMask[i];
+          ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
+          ctx.fillStyle = hi ? s.hiColor : s.css[s.values[i]];
+          // the glyph is turned so that its top points outwards
+          const ry = (r1 - r0) / (poly.bottom - poly.top);
+          const rm = r1 + poly.top * ry;
+          fillBox(ctx, s.glyph, cx + c * rm, cy + sn * rm, (hi ? lh : lw) / 2, ry, -sn, c);
+        }
+        return;
+      }
       ctx.lineCap = lw >= 3 ? 'round' : 'butt';
       for (let i = 0; i < n; i++) {
         const a = a0 + i * step;
@@ -294,9 +412,7 @@ const defs = {
         const rad = Math.max(0.6, Math.min(((Math.PI * r) / n) * 0.92, R * 0.22) * kk);
         ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
         ctx.fillStyle = hi ? s.hiColor : s.css[s.values[i]];
-        ctx.beginPath();
-        ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, hi ? Math.max(rad * 1.3, rad + 1) : rad, 0, TAU);
-        ctx.fill();
+        fillDot(ctx, s.glyph, cx + Math.cos(a) * r, cy + Math.sin(a) * r, hi ? Math.max(rad * 1.3, rad + 1) : rad);
       }
     },
   },
@@ -348,9 +464,7 @@ const defs = {
         const base = g.dot * (0.72 + (0.5 * s.values[i]) / n) * kk;
         ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
         ctx.fillStyle = hi ? s.hiColor : s.css[s.values[i]];
-        ctx.beginPath();
-        ctx.arc(cx + dx * c - dy * sn, cy + dx * sn + dy * c, hi ? Math.max(base * 1.35, base + 1) : base, 0, TAU);
-        ctx.fill();
+        fillDot(ctx, s.glyph, cx + dx * c - dy * sn, cy + dx * sn + dy * c, hi ? Math.max(base * 1.35, base + 1) : base);
       }
     },
   },
@@ -439,9 +553,7 @@ const defs = {
         const r = Math.max(0.6, cell * 0.5 * (0.45 + (0.55 * v) / n) * kk);
         ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
         ctx.fillStyle = hi ? s.hiColor : s.css[v];
-        ctx.beginPath();
-        ctx.arc(xs[i], ys[i], hi ? Math.max(r * 1.3, r + 1) : r, 0, TAU);
-        ctx.fill();
+        fillDot(ctx, s.glyph, xs[i], ys[i], hi ? Math.max(r * 1.3, r + 1) : r);
       }
     },
   },
@@ -460,9 +572,7 @@ const defs = {
         const hi = s.hiMask[i];
         ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
         ctx.fillStyle = hi ? s.hiColor : s.css[v];
-        ctx.beginPath();
-        ctx.arc(x0 + (i + 0.5) * slot, base - (v - 0.5) * step, hi ? Math.max(r * 1.3, r + 1) : r, 0, TAU);
-        ctx.fill();
+        fillDot(ctx, s.glyph, x0 + (i + 0.5) * slot, base - (v - 0.5) * step, hi ? Math.max(r * 1.3, r + 1) : r);
       }
     },
   },
@@ -480,6 +590,7 @@ const defs = {
       const off = (slot - bw) / 2;
       const r = Math.min(bw / 2, 7);
       const round = r >= 1.5 && hasRoundRect(ctx);
+      const poly = POLY[s.glyph];
       for (let i = 0; i < n; i++) {
         const v = s.values[i];
         const hh = (maxH * v) / n;
@@ -487,7 +598,11 @@ const defs = {
         const hi = s.hiMask[i];
         ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
         ctx.fillStyle = hi ? s.hiColor : s.css[v];
-        if (round) {
+        if (poly) {
+          // the glyph is centred on the middle line and fills the bar
+          const ry = hh / (poly.bottom - poly.top);
+          fillBox(ctx, s.glyph, x + bw / 2, mid - ((poly.top + poly.bottom) / 2) * ry, bw / 2, ry);
+        } else if (round) {
           ctx.beginPath();
           ctx.roundRect(x, mid - hh / 2, bw, hh, r);
           ctx.fill();
@@ -653,9 +768,7 @@ const defs = {
         const r = Math.max(0.6, rs[i] * (0.5 + (0.5 * v) / n) * kk);
         ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
         ctx.fillStyle = hi ? s.hiColor : s.css[v];
-        ctx.beginPath();
-        ctx.arc(xs[i], ys[i], hi ? Math.max(r * 1.3, r + 1) : r, 0, TAU);
-        ctx.fill();
+        fillDot(ctx, s.glyph, xs[i], ys[i], hi ? Math.max(r * 1.3, r + 1) : r);
       }
     },
   },

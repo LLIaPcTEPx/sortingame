@@ -11,9 +11,11 @@ import {
   fromQuery,
   loadState,
   saveState,
+  nextRival,
+  pickRacer,
 } from '../js/state.js';
 import { ALGORITHMS, ORDERS } from '../js/algorithms.js';
-import { SHAPES } from '../js/shapes.js';
+import { SHAPES, GLYPHS } from '../js/shapes.js';
 import { GRADIENT_PRESETS, DEFAULT_CUSTOM } from '../js/gradients.js';
 import { BACKGROUNDS } from '../js/renderer.js';
 import { VOICES } from '../js/sound.js';
@@ -34,6 +36,8 @@ test('defaults are valid and frozen', () => {
 
   assert.ok(ALGORITHMS.some((a) => a.id === DEFAULTS.alg));
   assert.ok(SHAPES.some((s) => s.id === DEFAULTS.shape));
+  assert.equal(DEFAULTS.glyph, 'circle');
+  assert.ok(GLYPHS.some((g) => g.id === DEFAULTS.glyph));
   assert.ok(ORDERS.includes(DEFAULTS.order));
   assert.ok(GRADIENT_PRESETS.some((g) => g.id === DEFAULTS.gradient));
   assert.ok(BACKGROUNDS.some((b) => b.id === DEFAULTS.bg));
@@ -45,6 +49,7 @@ test('sanitize replaces unknown ids and clamps numbers', () => {
   const s = sanitize({
     alg: 'nope',
     shape: 'nope',
+    glyph: 'nope',
     order: 'nope',
     n: 1e9,
     gradient: 'nope',
@@ -65,6 +70,7 @@ test('sanitize replaces unknown ids and clamps numbers', () => {
   });
   assert.equal(s.alg, 'quick');
   assert.equal(s.shape, 'wheel');
+  assert.equal(s.glyph, 'circle');
   assert.equal(s.order, 'shuffle');
   assert.equal(s.n, 1024);
   assert.equal(s.gradient, 'rainbow');
@@ -82,6 +88,9 @@ test('sanitize replaces unknown ids and clamps numbers', () => {
   assert.deepEqual(s.rivals, ['merge']);
   assert.equal(s.videoDur, 10);
   assert.equal(s.lang, null);
+
+  assert.equal(sanitize({ glyph: 'triangle' }).glyph, 'triangle');
+  assert.equal(sanitize({ glyph: 42 }).glyph, 'circle');
 
   assert.equal(sanitize({ n: 3 }).n, 4);
   assert.equal(sanitize({ n: '128' }).n, 128);
@@ -103,7 +112,7 @@ test('sanitize replaces unknown ids and clamps numbers', () => {
   assert.equal(sanitize({ gradient: 'custom', custom: { stops: [{ c: '#f00', p: 0 }, { c: '#00f', p: 1 }] } }).custom.stops[0].c, '#ff0000');
 });
 
-test('rivals are valid, unique and limited', () => {
+test('rivals are valid, unique, limited — and never the main algorithm', () => {
   const ids = ALGORITHMS.map((a) => a.id);
   assert.deepEqual(
     sanitize({ rivals: [ids[3], ids[3], 'nope', ids[5], ids[6], ids[7], ids[8]] }).rivals,
@@ -115,6 +124,39 @@ test('rivals are valid, unique and limited', () => {
   assert.equal(LIMITS.maxRivals, 3);
   assert.equal(sanitize({ rivals: [ids[1], ids[2]] }).rivals.length, 2);
   assert.notEqual(sanitize({ rivals: [ids[1]] }).rivals, sanitize({ rivals: [ids[1]] }).rivals, 'always a fresh array');
+
+  // a racer never sorts with the algorithm of another one
+  assert.deepEqual(sanitize({ alg: 'merge', rivals: ['merge'] }).rivals, ['heap']);
+  assert.deepEqual(sanitize({ alg: 'merge', rivals: ['heap', 'merge', 'heap'] }).rivals, ['heap']);
+  assert.deepEqual(sanitize({ alg: 'merge' }).rivals, ['heap']);
+  assert.deepEqual(sanitize({ alg: 'merge', rivals: [] }).rivals, ['heap']);
+});
+
+test('nextRival proposes an algorithm nobody uses yet', () => {
+  assert.equal(nextRival([]), 'merge');
+  assert.equal(nextRival(['quick']), 'merge');
+  assert.equal(nextRival(['quick', 'merge']), 'heap');
+  assert.equal(nextRival(['quick', 'merge', 'heap']), 'insertion');
+  assert.equal(nextRival(['quick', 'merge', 'heap', 'insertion']), 'shell');
+  assert.equal(nextRival(['merge', 'heap', 'insertion', 'shell', 'bubble', 'quick']), 'merge', 'never undefined');
+});
+
+test('pickRacer gives a racer another algorithm; taken ones swap', () => {
+  const base = sanitize({ alg: 'quick', rivals: ['merge', 'heap'] });
+  assert.deepEqual(pickRacer(base, 0, 'shell'), sanitize({ alg: 'shell', rivals: ['merge', 'heap'] }));
+  assert.deepEqual(pickRacer(base, 1, 'bubble'), sanitize({ alg: 'quick', rivals: ['bubble', 'heap'] }));
+  assert.deepEqual(pickRacer(base, 2, 'bubble'), sanitize({ alg: 'quick', rivals: ['merge', 'bubble'] }));
+  // the choice is already taken: the two racers swap, nobody shares an algorithm
+  assert.deepEqual(pickRacer(base, 0, 'heap'), sanitize({ alg: 'heap', rivals: ['merge', 'quick'] }));
+  assert.deepEqual(pickRacer(base, 1, 'quick'), sanitize({ alg: 'merge', rivals: ['quick', 'heap'] }));
+  assert.deepEqual(pickRacer(base, 2, 'merge'), sanitize({ alg: 'quick', rivals: ['heap', 'merge'] }));
+  assert.deepEqual(pickRacer(base, 2, 'heap'), base, 'its own algorithm');
+  // junk changes nothing, and the input is left alone
+  for (const [index, id] of [[0, 'nope'], [5, 'shell'], [-1, 'shell'], [1.5, 'shell'], ['1', 'shell']]) {
+    assert.deepEqual(pickRacer(base, index, id), base, `${index} / ${id}`);
+  }
+  assert.deepEqual(base, sanitize({ alg: 'quick', rivals: ['merge', 'heap'] }));
+  assert.deepEqual(pickRacer({ alg: 'merge', rivals: ['merge'] }, 1, 'quick'), sanitize({ alg: 'merge', rivals: ['quick'] }));
 });
 
 test('a share link only carries what differs from the defaults', () => {
@@ -122,8 +164,9 @@ test('a share link only carries what differs from the defaults', () => {
   assert.equal(toQuery({}), '');
   assert.equal(toQuery('garbage'), '');
 
-  const q = new URLSearchParams(toQuery({ alg: 'heap', n: 128, sound: true, labels: true }));
-  assert.deepEqual([...q.keys()].sort(), ['alg', 'labels', 'n', 'sound']);
+  const q = new URLSearchParams(toQuery({ alg: 'heap', n: 128, sound: true, labels: true, glyph: 'square' }));
+  assert.deepEqual([...q.keys()].sort(), ['alg', 'glyph', 'labels', 'n', 'sound']);
+  assert.equal(q.get('glyph'), 'square');
   assert.equal(q.get('alg'), 'heap');
   assert.equal(q.get('n'), '128');
   assert.equal(q.get('sound'), '1');
@@ -139,7 +182,7 @@ test('a share link only carries what differs from the defaults', () => {
 test('a share link survives a round trip', () => {
   const states = [
     DEFAULTS,
-    { alg: 'merge', shape: 'spiral', order: 'reversed', n: 257, gradient: 'fire', bg: 'day', glow: 0, size: 200, spin: 77, labels: true, voice: 'glass', volume: 0, sound: true, speed: 100, videoDur: 0, lang: 'en' },
+    { alg: 'merge', shape: 'spiral', glyph: 'star', order: 'reversed', n: 257, gradient: 'fire', bg: 'day', glow: 0, size: 200, spin: 77, labels: true, voice: 'glass', volume: 0, sound: true, speed: 100, videoDur: 0, lang: 'en' },
     { gradient: 'custom', custom },
     { battle: true, rivals: ['heap', 'bubble', 'radix'] },
     { battle: true, rivals: ['bogo'], n: 8, speed: 0 },
@@ -153,8 +196,10 @@ test('a share link survives a round trip', () => {
 });
 
 test('fromQuery ignores junk and layers on top of the base settings', () => {
-  const s = fromQuery('?alg=nope&n=abc&grad=custom&cg=zzz&rivals=heap,nope&dur=7&lang=de&size=9999');
+  const s = fromQuery('?alg=nope&shape=nope&glyph=nope&n=abc&grad=custom&cg=zzz&rivals=heap,nope&dur=7&lang=de&size=9999');
   assert.equal(s.alg, 'quick');
+  assert.equal(s.glyph, 'circle');
+  assert.equal(fromQuery('?glyph=triangle').glyph, 'triangle');
   assert.equal(s.n, 64);
   assert.equal(s.gradient, 'custom', 'the custom gradient can still be selected');
   assert.deepEqual(s.custom.stops, DEFAULT_CUSTOM.stops, 'a broken gradient text keeps the base colours');

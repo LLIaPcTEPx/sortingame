@@ -145,6 +145,16 @@ export function speedToOps(slider) {
   return Math.pow(10, s / 20);
 }
 
+/**
+ * The inverse of `speedToOps`: operations per second → slider position (0..100).
+ * Anything up to one operation per second is 0, "as fast as possible" is 100.
+ */
+export function opsToSpeed(ops) {
+  if (ops === Infinity) return 100;
+  if (!(ops > 1)) return 0;
+  return Math.min(100, 20 * Math.log10(ops));
+}
+
 /** Human-readable operations-per-second label. */
 export function formatOps(ops) {
   if (!Number.isFinite(ops)) return '∞';

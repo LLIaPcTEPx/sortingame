@@ -37,6 +37,11 @@
     </aside>
 
     <section class="stage" id="stage">
+      <div class="mode-bar" id="mode-bar" role="group" data-i18n-title="modeLabel">
+        <button class="mode-btn active" type="button" data-mode="solo" aria-pressed="true" data-i18n="modeSolo">One algorithm</button>
+        <button class="mode-btn" type="button" data-mode="battle" aria-pressed="false" data-i18n="modeBattle">Battle</button>
+      </div>
+
       <div class="stage-head" id="stage-head">
         <div class="stage-title">
           <h1 id="alg-title">Quick</h1>
@@ -87,6 +92,7 @@
       <div class="tabs" role="tablist">
         <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="look" data-i18n="tab_look">Look</button>
         <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="data" data-i18n="tab_data">Data</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="battle" data-i18n="tab_battle">Battle</button>
         <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="sound" data-i18n="tab_sound">Sound</button>
         <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="video" data-i18n="tab_video">Video</button>
       </div>
@@ -94,6 +100,10 @@
       <section class="tab" id="tab-look" role="tabpanel">
         <h3 data-i18n="shape">Shape</h3>
         <div class="shape-grid" id="shapes"></div>
+
+        <h3 data-i18n="glyph">Element shape</h3>
+        <div class="glyph-grid" id="glyphs"></div>
+        <p class="hint" data-i18n="glyphHint"></p>
 
         <h3 data-i18n="gradient">Gradient</h3>
         <div class="grad-grid" id="gradients"></div>
@@ -145,14 +155,6 @@
         <h3 data-i18n="order">Start order</h3>
         <div class="chips" id="orders"></div>
 
-        <h3 data-i18n="battle">Algorithm battle</h3>
-        <p class="hint" data-i18n="battleHint"></p>
-        <label class="check">
-          <input id="battle" type="checkbox">
-          <span data-i18n="battle">Algorithm battle</span>
-        </label>
-        <button id="btn-add-rival" class="btn small" type="button" data-i18n="addRival">Add rival</button>
-
         <h3 data-i18n="photo">Photo puzzle</h3>
         <p class="hint" data-i18n="photoHint"></p>
         <div class="row">
@@ -162,6 +164,32 @@
           </label>
           <button id="btn-photo-clear" class="btn small" type="button" hidden data-i18n="photoClear">Remove photo</button>
         </div>
+      </section>
+
+      <section class="tab" id="tab-battle" role="tabpanel" hidden>
+        <h3 data-i18n="battle">Algorithm battle</h3>
+        <p class="hint" data-i18n="battleHint"></p>
+        <div class="duel">
+          <label class="duel-row">
+            <span class="racer-num">1</span>
+            <select id="duel-a" class="racer-alg" data-i18n-title="racer1"></select>
+          </label>
+          <div class="duel-row">
+            <span class="racer-num">2</span>
+            <select id="duel-b" class="racer-alg" data-i18n-title="racer2"></select>
+            <button id="btn-swap" class="btn small" type="button" data-i18n="swap">Swap</button>
+          </div>
+        </div>
+        <p class="hint" data-i18n="battlePick"></p>
+        <button id="btn-add-rival" class="btn small" type="button" data-i18n="addRival">Add rival</button>
+
+        <h3 data-i18n="shape">Shape</h3>
+        <div class="shape-grid" id="shapes-battle"></div>
+        <h3 data-i18n="gradient">Gradient</h3>
+        <div class="grad-grid" id="gradients-battle"></div>
+        <h3 data-i18n="background">Background</h3>
+        <div class="bg-grid" id="backgrounds-battle"></div>
+        <p class="hint" data-i18n="battleLookHint"></p>
       </section>
 
       <section class="tab" id="tab-sound" role="tabpanel" hidden>
@@ -184,11 +212,27 @@
         <p class="hint" data-i18n="videoHint"></p>
         <h3 data-i18n="duration">Duration</h3>
         <div class="chips" id="durations"></div>
+
+        <h3 data-i18n="videoSpeed">Recording speed</h3>
+        <div class="chips" id="pace">
+          <button class="chip active" type="button" data-pace="auto" data-i18n="paceAuto">Auto</button>
+          <button class="chip" type="button" data-pace="slower">÷2</button>
+          <button class="chip" type="button" data-pace="faster">×2</button>
+        </div>
+        <label class="slider">
+          <span class="slider-name" data-i18n="speed">Speed</span>
+          <input id="video-speed" type="range" min="0" max="100" step="1" value="40">
+          <output id="video-speed-out">Auto</output>
+        </label>
+        <p class="hint" data-i18n="videoSpeedHint"></p>
+
         <div class="row">
           <button id="btn-record" class="btn primary" type="button" data-i18n="record">Record</button>
         </div>
         <p class="hint" id="video-status"></p>
-        <video id="video-preview" controls playsinline hidden></video>
+        <div class="video-frame" id="video-frame">
+          <video id="video-preview" controls playsinline hidden></video>
+        </div>
         <a id="video-download" class="btn" hidden download></a>
       </section>
     </aside>

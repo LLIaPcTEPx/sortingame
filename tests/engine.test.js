@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { Run, speedToOps, formatOps, formatTime, formatInt } from '../js/engine.js';
+import { Run, speedToOps, opsToSpeed, formatOps, formatTime, formatInt } from '../js/engine.js';
 import { EV, makeValues, countOps, getAlgorithm } from '../js/algorithms.js';
 import { mulberry32 } from './helpers.js';
 
@@ -145,6 +145,18 @@ test('speedToOps maps the slider to operations per second', () => {
     assert.ok(v > last);
     last = v;
   }
+});
+
+test('opsToSpeed is the inverse of speedToOps', () => {
+  for (let s = 0; s <= 99; s++) assert.ok(Math.abs(opsToSpeed(speedToOps(s)) - s) < 1e-9, `slider ${s}`);
+  assert.equal(opsToSpeed(Infinity), 100);
+  assert.equal(opsToSpeed(1e9), 100, 'anything above 100 000 per second is the top of the slider');
+  assert.equal(opsToSpeed(1), 0);
+  assert.equal(opsToSpeed(0.2), 0);
+  assert.equal(opsToSpeed(0), 0);
+  assert.equal(opsToSpeed(-5), 0);
+  assert.equal(opsToSpeed(NaN), 0);
+  assert.equal(opsToSpeed(undefined), 0);
 });
 
 test('number formatters', () => {

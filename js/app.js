@@ -26,8 +26,8 @@ import {
   addStop,
   removeStop,
 } from './gradients.js';
-import { SHAPES } from './shapes.js';
-import { Run, speedToOps, formatOps, formatTime, formatInt } from './engine.js';
+import { SHAPES, GLYPHS } from './shapes.js';
+import { Run, speedToOps, opsToSpeed, formatOps, formatTime, formatInt } from './engine.js';
 import { Sound, VOICES, createAudioContext } from './sound.js';
 import {
   Renderer,
@@ -43,8 +43,8 @@ import {
   CPU_CANVAS,
 } from './renderer.js';
 import { makeT, initialLang, orderName, localName } from './i18n.js';
-import { LIMITS, DURATIONS, toQuery, loadState, saveState } from './state.js';
-import { VideoRecorder, VIDEO_WIDTH, VIDEO_HEIGHT, shouldStopRecording } from './video.js';
+import { LIMITS, DURATIONS, toQuery, loadState, saveState, pickRacer, nextRival } from './state.js';
+import { VideoRecorder, VIDEO_WIDTH, VIDEO_HEIGHT, shouldStopRecording, fitRate } from './video.js';
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
@@ -190,6 +190,26 @@ const SHAPE_ICONS = {
   hex: svg(hexIcon()),
 };
 
+/** Icon of a five-pointed star. */
+function starIcon() {
+  const pts = [];
+  for (let k = 0; k < 10; k++) {
+    const a = -Math.PI / 2 + (k * Math.PI) / 5;
+    const r = k % 2 ? 3.7 : 8.8;
+    pts.push(`${(12 + r * Math.cos(a)).toFixed(2)} ${(12.3 + r * Math.sin(a)).toFixed(2)}`);
+  }
+  return `<path d="M${pts.join('L')}Z" fill="currentColor"/>`;
+}
+
+const GLYPH_ICONS = {
+  circle: svg('<circle cx="12" cy="12" r="7.6" fill="currentColor"/>'),
+  square: svg('<rect x="4.6" y="4.6" width="14.8" height="14.8" rx="1.8" fill="currentColor"/>'),
+  triangle: svg('<path d="M12 4.2 20.4 19.4H3.6z" fill="currentColor"/>'),
+  diamond: svg('<path d="M12 3.6 20.4 12 12 20.4 3.6 12z" fill="currentColor"/>'),
+  star: svg(starIcon()),
+  hexagon: svg('<path d="M12 3.8 19.4 8v8L12 20.2 4.6 16V8z" fill="currentColor"/>'),
+};
+
 /* ------------------------------------------------------------------ */
 /* state                                                               */
 /* ------------------------------------------------------------------ */
@@ -233,7 +253,12 @@ const SOFTWARE = isSoftwareRenderer();
 
 /** @type {Racer[]} */
 const racers = [];
-const video = { active: false, url: null, timer: 0 };
+/**
+ * The video export. `auto` / `rate` are the pace of the recording in
+ * operations per second: automatic (the sort fills the chosen length) or set
+ * by hand, before or while recording.
+ */
+const video = { active: false, url: null, timer: 0, auto: true, rate: 0, done: false };
 
 const SWEEP_MS = 900;
 /** Seconds a video keeps running after the last sort, so the final chord rings out. */
@@ -242,6 +267,7 @@ const N_MIN = LIMITS.n[0];
 const N_MAX = LIMITS.n[1];
 const QUICK_COUNTS = [8, 16, 32, 64, 128, 256, 512, 1024];
 const STAT_KEYS = ['comparisons', 'swaps', 'writes', 'reads', 'ops', 'time'];
+const TABS = ['look', 'data', 'battle', 'sound', 'video'];
 const RACER_STAT_KEYS = ['comparisons', 'swaps', 'writes', 'time'];
 
 const mainStats = {};
@@ -320,29 +346,48 @@ function renderAlgorithms() {
 }
 
 function renderShapes() {
-  const root = $('#shapes');
+  for (const root of $$('.shape-grid')) {
+    root.textContent = '';
+    for (const shape of SHAPES) {
+      root.append(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `shape-btn${shape.id === S.shape ? ' active' : ''}`,
+            title: localName(shape, lang),
+            'aria-label': localName(shape, lang),
+            dataset: { shape: shape.id },
+          },
+          [el('span', { className: 'ico', html: SHAPE_ICONS[shape.id] }), el('span', {}, [localName(shape, lang)])],
+        ),
+      );
+    }
+  }
+}
+
+function renderGlyphs() {
+  const root = $('#glyphs');
   root.textContent = '';
-  for (const shape of SHAPES) {
+  for (const glyph of GLYPHS) {
     root.append(
       el(
         'button',
         {
           type: 'button',
-          className: `shape-btn${shape.id === S.shape ? ' active' : ''}`,
-          title: localName(shape, lang),
-          'aria-label': localName(shape, lang),
-          dataset: { shape: shape.id },
+          className: `shape-btn${glyph.id === S.glyph ? ' active' : ''}`,
+          title: localName(glyph, lang),
+          'aria-label': localName(glyph, lang),
+          dataset: { glyph: glyph.id },
         },
-        [el('span', { className: 'ico', html: SHAPE_ICONS[shape.id] }), el('span', {}, [localName(shape, lang)])],
+        [el('span', { className: 'ico', html: GLYPH_ICONS[glyph.id] }), el('span', {}, [localName(glyph, lang)])],
       ),
     );
   }
 }
 
 function renderGradients() {
-  const root = $('#gradients');
-  root.textContent = '';
-  const add = (id, name, css, extra = '') => {
+  const add = (root, id, name, css, extra = '') => {
     root.append(
       el(
         'button',
@@ -357,15 +402,18 @@ function renderGradients() {
       ),
     );
   };
-  for (const g of GRADIENT_PRESETS) add(g.id, localName(g, lang), gradientCSS(g.stops));
-  add(CUSTOM_ID, t('custom'), gradientCSS(S.custom.stops, { reverse: S.custom.reverse }), ' wide');
+  for (const root of $$('.grad-grid')) {
+    root.textContent = '';
+    for (const g of GRADIENT_PRESETS) add(root, g.id, localName(g, lang), gradientCSS(g.stops));
+    add(root, CUSTOM_ID, t('custom'), gradientCSS(S.custom.stops, { reverse: S.custom.reverse }), ' wide');
+  }
   $('#custom-grad').hidden = S.gradient !== CUSTOM_ID;
 }
 
 function updateGradPreview() {
-  $('#grad-preview').style.background = gradientCSS(S.custom.stops, { reverse: S.custom.reverse });
-  const swatch = $('.grad-btn.wide .grad-swatch');
-  if (swatch) swatch.style.background = gradientCSS(S.custom.stops, { reverse: S.custom.reverse });
+  const css = gradientCSS(S.custom.stops, { reverse: S.custom.reverse });
+  $('#grad-preview').style.background = css;
+  for (const swatch of $$('.grad-btn.wide .grad-swatch')) swatch.style.background = css;
 }
 
 function renderStops() {
@@ -418,19 +466,20 @@ function customChanged() {
 }
 
 function renderBackgrounds() {
-  const root = $('#backgrounds');
-  root.textContent = '';
-  for (const bg of BACKGROUNDS) {
-    root.append(
-      el('button', {
-        type: 'button',
-        className: `bg-btn${bg.id === S.bg ? ' active' : ''}`,
-        title: localName(bg, lang),
-        'aria-label': localName(bg, lang),
-        style: `background:${backgroundCSS(bg)}`,
-        dataset: { bg: bg.id },
-      }),
-    );
+  for (const root of $$('.bg-grid')) {
+    root.textContent = '';
+    for (const bg of BACKGROUNDS) {
+      root.append(
+        el('button', {
+          type: 'button',
+          className: `bg-btn${bg.id === S.bg ? ' active' : ''}`,
+          title: localName(bg, lang),
+          'aria-label': localName(bg, lang),
+          style: `background:${backgroundCSS(bg)}`,
+          dataset: { bg: bg.id },
+        }),
+      );
+    }
   }
 }
 
@@ -479,16 +528,46 @@ function makeStatEls(root, keys) {
   return map;
 }
 
-function fillAlgorithmSelect(select, selected) {
+function fillAlgorithmSelect(select, selected, taken = []) {
+  const blocked = new Set(taken);
   select.textContent = '';
   for (const cat of CATEGORIES) {
     const group = el('optgroup', { label: t(`cat_${cat}`) });
     for (const alg of ALGORITHMS.filter((a) => a.cat === cat)) {
-      group.append(el('option', { value: alg.id }, [localName(alg, lang)]));
+      const option = el('option', { value: alg.id }, [localName(alg, lang)]);
+      // two racers never sort with the same algorithm
+      option.disabled = blocked.has(alg.id);
+      group.append(option);
     }
     select.append(group);
   }
   select.value = selected;
+}
+
+/** The two selects of the Battle tab: the first and the second racer. */
+function renderDuel() {
+  const ids = racerIds();
+  fillAlgorithmSelect($('#duel-a'), S.alg, ids.slice(1));
+  fillAlgorithmSelect($('#duel-b'), S.rivals[0], [S.alg, ...S.rivals.slice(1)]);
+  $('#btn-swap').hidden = !S.battle;
+}
+
+/** The switch above the stage: one algorithm or a battle. */
+function renderMode() {
+  for (const button of $$('.mode-btn')) {
+    const on = (button.dataset.mode === 'battle') === S.battle;
+    button.classList.toggle('active', on);
+    button.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+}
+
+function showTab(id) {
+  for (const button of $$('.tab-btn')) {
+    const on = button.dataset.tab === id;
+    button.classList.toggle('active', on);
+    button.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+  for (const tab of TABS) $(`#tab-${tab}`).hidden = tab !== id;
 }
 
 function buildRacers() {
@@ -503,16 +582,8 @@ function buildRacers() {
   ids.forEach((id, index) => {
     const canvas = el('canvas');
     const select = el('select', { className: 'racer-alg', 'aria-label': t('racerAlgorithm') });
-    fillAlgorithmSelect(select, id);
-    select.addEventListener('change', () => {
-      if (index === 0) setAlgorithm(select.value);
-      else {
-        racers[index].algId = select.value;
-        S.rivals[index - 1] = select.value;
-        resetRuns();
-        save();
-      }
-    });
+    fillAlgorithmSelect(select, id, ids.filter((_, i) => i !== index));
+    select.addEventListener('change', () => chooseRacer(index, select.value));
     const complexity = el('span', { className: 'badge' }, [getAlgorithm(id).complexity]);
     const winText = el('span', {}, [t('winner')]);
     const win = el('span', { className: 'racer-win', hidden: true }, [
@@ -526,12 +597,7 @@ function buildRacers() {
       'aria-label': t('removeRival'),
       html: ICONS.close,
     });
-    remove.addEventListener('click', () => {
-      S.rivals.splice(index - 1, 1);
-      buildRacers();
-      updateRivalButton();
-      save();
-    });
+    remove.addEventListener('click', () => removeRacer(index));
     const stats = el('div', { className: 'racer-stats' });
     const box = el('div', { className: 'racer-canvas' }, [canvas]);
     const card = el('article', { className: 'racer' }, [
@@ -571,8 +637,9 @@ function buildRacers() {
 }
 
 function relabelRacers() {
+  const ids = racerIds();
   for (const r of racers) {
-    fillAlgorithmSelect(r.select, r.algId);
+    fillAlgorithmSelect(r.select, r.algId, ids.filter((_, i) => i !== r.index));
     r.winText.textContent = t('winner');
     r.remove.title = t('removeRival');
     r.remove.setAttribute('aria-label', t('removeRival'));
@@ -773,12 +840,52 @@ function shuffle() {
   save();
 }
 
+/** Rebuild everything that depends on the list of racers. */
+function syncRacers() {
+  renderAlgorithms();
+  buildRacers();
+  renderDuel();
+  renderMode();
+  updateRivalButton();
+}
+
+/** The first racer (the algorithm chosen in the list on the left). */
 function setAlgorithm(id) {
   if (!ALG_BY_ID[id]) return;
-  S.alg = id;
-  if (racers[0]) racers[0].algId = id;
-  renderAlgorithms();
-  resetRuns();
+  Object.assign(S, pickRacer(S, 0, id));
+  syncRacers();
+  save();
+}
+
+/** Racer `index` gets another algorithm; choosing one in the Battle tab turns the battle on. */
+function chooseRacer(index, id) {
+  if (!ALG_BY_ID[id]) return;
+  Object.assign(S, pickRacer(S, index, id), { battle: true });
+  syncRacers();
+  save();
+}
+
+function removeRacer(index) {
+  S.rivals.splice(index - 1, 1);
+  if (!S.rivals.length) {
+    // no rival left: a single algorithm again, with the next opponent ready for the next battle
+    S.battle = false;
+    S.rivals = [nextRival([S.alg])];
+  }
+  syncRacers();
+  save();
+}
+
+function swapRacers() {
+  [S.alg, S.rivals[0]] = [S.rivals[0], S.alg];
+  syncRacers();
+  save();
+}
+
+function setMode(battle) {
+  S.battle = battle;
+  syncRacers();
+  if (battle) showTab('battle');
   save();
 }
 
@@ -799,7 +906,7 @@ function refreshColors() {
  * canvases are left alone, so an idle page does not keep the GPU busy.
  */
 function sceneKey(now) {
-  let key = `${sceneVersion}|${S.shape}|${S.bg}|${S.glow}|${S.size}|${S.labels ? 1 : 0}|${lang}|${angle}`;
+  let key = `${sceneVersion}|${S.shape}|${S.glyph}|${S.bg}|${S.glow}|${S.size}|${S.labels ? 1 : 0}|${lang}|${angle}`;
   for (const r of racers) {
     const run = r.run;
     key += `|${r.algId}|${run.events}|${run.finished ? 1 : 0}`;
@@ -836,6 +943,7 @@ function sceneFor(run, hiMask, css, racer = null) {
     glow: S.glow,
     size: S.size,
     angle,
+    glyph: S.glyph,
     photo: S.shape === 'tiles' ? photo : null,
     labels: racer ? labelsFor(racer) : null,
   };
@@ -1045,10 +1153,10 @@ function videoRegions(count) {
   ];
 }
 
-/** The numbers under a racer in the video: the ones on the page plus the complexity. */
-const VIDEO_STATS = ['comparisons', 'swaps', 'writes', 'ops', 'time', 'complexity'];
+/** The numbers under a racer in the video: the ones on the page plus the pace and the complexity. */
+const VIDEO_STATS = ['comparisons', 'swaps', 'writes', 'rate', 'time', 'complexity'];
 
-function videoStat(run, key) {
+function videoStat(v, run, key) {
   switch (key) {
     case 'comparisons':
       return formatInt(run.comparisons);
@@ -1056,8 +1164,8 @@ function videoStat(run, key) {
       return formatInt(run.swaps);
     case 'writes':
       return formatInt(run.writes);
-    case 'ops':
-      return formatInt(run.ops);
+    case 'rate':
+      return formatOps(v.rate);
     case 'time':
       return formatTime(run.elapsed);
     default:
@@ -1066,7 +1174,7 @@ function videoStat(run, key) {
 }
 
 /** Name and numbers of one racer, in the strip under its box. */
-function drawVideoCaption(ctx, run, k, region, bg) {
+function drawVideoCaption(ctx, v, run, k, region, bg) {
   const [x, y, w] = region.cap;
   const { cols, label, value } = region;
   const wide = cols === 6;
@@ -1091,7 +1199,7 @@ function drawVideoCaption(ctx, run, k, region, bg) {
     ctx.fillText(t(key), cx, cy, colW - 6);
     ctx.globalAlpha = 0.95;
     ctx.font = `600 ${value}px ${MONO}`;
-    ctx.fillText(videoStat(run, key), cx, cy + label + 4, colW - 6);
+    ctx.fillText(videoStat(v, run, key), cx, cy + label + 4, colW - 6);
   });
   ctx.restore();
 }
@@ -1149,13 +1257,14 @@ function drawVideoFrame(v, elapsed) {
       createCanvas: createVideoCanvas,
     });
     ctx.restore();
-    drawVideoCaption(ctx, run, k, regions[k], bg);
+    drawVideoCaption(ctx, v, run, k, regions[k], bg);
   });
 
   // footer: progress bar and brand
   ctx.save();
   const barW = W - 120;
-  const progress = v.seconds > 0 ? clamp(elapsed / v.seconds, 0, 1) : 1;
+  // a fixed length fills up with time; "until sorted" with the work that is done
+  const progress = v.untilDone ? doneFraction(v) : clamp(elapsed / v.seconds, 0, 1);
   ctx.globalAlpha = 0.25;
   ctx.fillStyle = bg.fg;
   ctx.fillRect(60, H - 96, barW, 8);
@@ -1168,6 +1277,82 @@ function drawVideoFrame(v, elapsed) {
   ctx.textAlign = 'right';
   ctx.fillText(formatTime(elapsed), W - 60, H - 40);
   ctx.restore();
+}
+
+/* pace ---------------------------------------------------------------- */
+
+/** Length of the recording: the chosen one, or an estimate when it runs until the sort is done. */
+function plannedSeconds(total) {
+  return S.videoDur || clamp(total / 120, 6, 60);
+}
+
+/** The array every racer gets, and how many operations each of them needs for it. */
+function measureRuns() {
+  const n = effectiveN();
+  const values = makeValues(n, S.order);
+  const totals = racerIds().map((id) => countOps(getAlgorithm(id).fn, values, 3_000_000).ops);
+  return { n, values, totals };
+}
+
+/** Operations per second that make the slowest racer fill the length of the video. */
+function plannedRate(totals, seconds) {
+  // the sort ends a little early, so that the final chord has time to ring out
+  return fitRate(Math.max(...totals), seconds - FINISH_TAIL, 1);
+}
+
+/** Operations the slowest racer still has to do. */
+function remainingOps(v) {
+  let rest = 0;
+  v.runs.forEach((run, k) => {
+    if (!run.finished) rest = Math.max(rest, v.totals[k] - run.ops);
+  });
+  return rest;
+}
+
+/** How far the slowest racer is, 0..1. */
+function doneFraction(v) {
+  let done = 1;
+  v.runs.forEach((run, k) => {
+    done = Math.min(done, run.finished ? 1 : run.ops / (v.totals[k] || 1));
+  });
+  return clamp(done, 0, 1);
+}
+
+function paceLabel(rate) {
+  return Number.isFinite(rate) ? `${formatOps(rate)} ${t('opsPerSec')}` : t('maxSpeed');
+}
+
+function renderPace() {
+  const slider = $('#video-speed');
+  // nothing left to sort: the pace does not matter any more, the readout says "Auto"
+  const known = video.rate > 0 && !video.done;
+  if (known) slider.value = String(Math.round(opsToSpeed(video.rate)));
+  $('#pace [data-pace="auto"]').classList.toggle('active', video.auto);
+  const shown = video.auto && !known ? t('paceAuto') : paceLabel(known ? video.rate : speedToOps(Number(slider.value)));
+  $('#video-speed-out').textContent = shown;
+}
+
+/** The pace is set by hand: from now on the recording runs at `rate` operations per second. */
+function setPace(rate) {
+  video.auto = false;
+  video.rate = rate;
+  video.done = false;
+  renderPace();
+}
+
+/** Back to the automatic pace, fitted to what is left of the video. */
+function setAutoPace() {
+  video.auto = true;
+  if (video.active) {
+    const elapsed = (nowMs() - video.start) / 1000;
+    const rest = remainingOps(video);
+    video.done = rest === 0;
+    if (rest > 0) video.rate = video.untilDone ? video.rate0 : fitRate(rest, video.seconds - FINISH_TAIL - elapsed);
+  } else {
+    video.rate = 0;
+    video.done = false;
+  }
+  renderPace();
 }
 
 function startRecording() {
@@ -1183,16 +1368,14 @@ function startRecording() {
   updatePlayButton();
 
   const canvas = createVideoCanvas(VIDEO_WIDTH, VIDEO_HEIGHT);
-  const n = effectiveN();
-  const values = makeValues(n, S.order);
+  const { n, values, totals } = measureRuns();
   const runs = racers.map((r) => new Run(r.algId, values));
-  let total = 0;
-  for (const run of runs) total = Math.max(total, countOps(run.alg.fn, values, 3_000_000).ops);
-  const seconds = S.videoDur || clamp(total / 120, 6, 60);
-  // the sort ends a little early, so that the final chord has time to ring out
-  const sortSeconds = Math.max(1, seconds - FINISH_TAIL);
+  const total = Math.max(...totals);
+  const seconds = plannedSeconds(total);
   if (photoSource) buildPhoto(n, true);
 
+  const rate0 = plannedRate(totals, seconds);
+  if (video.auto || !(video.rate > 0)) video.rate = rate0;
   Object.assign(video, {
     active: true,
     canvas,
@@ -1200,16 +1383,17 @@ function startRecording() {
     W: VIDEO_WIDTH,
     H: VIDEO_HEIGHT,
     runs,
+    totals,
     n,
     css: makeColors(stops(), n, S.gradient === CUSTOM_ID && S.custom.reverse, photo),
     bg: getBackground(S.bg),
-    // operations per second, so the sort fills the requested time but for the tail
-    rate: total / sortSeconds,
+    // operations per second: the automatic pace, or the one set by hand
+    rate0,
+    done: false,
     untilDone: !S.videoDur,
     acc: 0,
     last: nowMs(),
     seconds,
-    total,
     start: nowMs(),
     frames: 0,
     statusAt: 0,
@@ -1228,6 +1412,8 @@ function startRecording() {
     if (video.active && nowMs() - video.last > 150) recordFrame(nowMs());
   }, 100);
   if (!audioStream) toast(t('videoNoSound'));
+  // the frames are shown in the Video tab as they are drawn
+  $('#video-frame').prepend(canvas);
   $('#video-preview').hidden = true;
   $('#video-download').hidden = true;
   updateVideoUi();
@@ -1242,6 +1428,11 @@ function recordFrame(now) {
   // choppy but does not stretch it.
   const dt = clamp((now - v.last) / 1000, 0, 0.25);
   v.last = now;
+  // a pace that was slowed down by hand needs a longer video: "until sorted" waits for it
+  if (v.untilDone) {
+    const need = elapsed + remainingOps(v) / v.rate + FINISH_TAIL + 1;
+    if (need > v.seconds) v.seconds = need;
+  }
   v.acc += v.rate * dt;
   const count = Math.floor(v.acc);
   v.acc -= count;
@@ -1267,10 +1458,15 @@ function recordFrame(now) {
     mask.fill(0);
     for (const i of run.hi) if (i < mask.length) mask[i] = 1;
   });
+  // the gradient can be changed while recording: the video follows
+  if (colorsDirty) {
+    colorsDirty = false;
+    v.css = makeColors(stops(), v.n, S.gradient === CUSTOM_ID && S.custom.reverse, photo);
+  }
   drawVideoFrame(v, elapsed);
   if (now - v.statusAt > 200) {
     v.statusAt = now;
-    $('#video-status').textContent = `${t('recording')} ${elapsed.toFixed(1)} / ${v.seconds.toFixed(1)} s`;
+    $('#video-status').textContent = `${t('recording')} ${elapsed.toFixed(1)} / ${v.seconds.toFixed(1)} s · ${paceLabel(v.rate)}`;
   }
   if (allDone && !v.doneAt) v.doneAt = elapsed;
   // "until the sort is done" also waits for the jingle to finish
@@ -1286,8 +1482,10 @@ async function finishRecording() {
   v.active = false;
   clearInterval(v.timer);
   v.timer = 0;
+  v.canvas.remove();
   // the pieces were kept in main memory for the video canvas
   if (photoSource) buildPhoto(effectiveN());
+  colorsDirty = true;
   let message = t('recording');
   try {
     const { blob, ext } = await v.rec.stop();
@@ -1319,6 +1517,7 @@ function updateVideoUi() {
   button.textContent = t(video.active ? 'stop' : 'record');
   button.classList.toggle('primary', !video.active);
   if (video.active) $('#video-status').textContent = t('recording');
+  renderPace();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1336,6 +1535,7 @@ function applyLang() {
   }
   renderAlgorithms();
   renderShapes();
+  renderGlyphs();
   renderGradients();
   renderStops();
   renderBackgrounds();
@@ -1344,6 +1544,8 @@ function applyLang() {
   renderVoices();
   renderDurations();
   relabelRacers();
+  renderDuel();
+  renderMode();
   updateStageHead();
   updateCapHint();
   updatePlayButton();
@@ -1396,29 +1598,43 @@ function bind() {
     const button = e.target.closest('[data-alg]');
     if (button) setAlgorithm(button.dataset.alg);
   });
-  $('#shapes').addEventListener('click', (e) => {
-    const button = e.target.closest('[data-shape]');
+  // the Look tab and the Battle tab show the same grids: shape, gradient, background
+  for (const root of $$('.shape-grid')) {
+    root.addEventListener('click', (e) => {
+      const button = e.target.closest('[data-shape]');
+      if (!button) return;
+      S.shape = button.dataset.shape;
+      renderShapes();
+      save();
+    });
+  }
+  $('#glyphs').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-glyph]');
     if (!button) return;
-    S.shape = button.dataset.shape;
-    renderShapes();
+    S.glyph = button.dataset.glyph;
+    renderGlyphs();
     save();
   });
-  $('#gradients').addEventListener('click', (e) => {
-    const button = e.target.closest('[data-grad]');
-    if (!button) return;
-    S.gradient = button.dataset.grad;
-    colorsDirty = true;
-    renderGradients();
-    if (S.gradient === CUSTOM_ID) renderStops();
-    save();
-  });
-  $('#backgrounds').addEventListener('click', (e) => {
-    const button = e.target.closest('[data-bg]');
-    if (!button) return;
-    S.bg = button.dataset.bg;
-    renderBackgrounds();
-    save();
-  });
+  for (const root of $$('.grad-grid')) {
+    root.addEventListener('click', (e) => {
+      const button = e.target.closest('[data-grad]');
+      if (!button) return;
+      S.gradient = button.dataset.grad;
+      colorsDirty = true;
+      renderGradients();
+      if (S.gradient === CUSTOM_ID) renderStops();
+      save();
+    });
+  }
+  for (const root of $$('.bg-grid')) {
+    root.addEventListener('click', (e) => {
+      const button = e.target.closest('[data-bg]');
+      if (!button) return;
+      S.bg = button.dataset.bg;
+      renderBackgrounds();
+      save();
+    });
+  }
   $('#orders').addEventListener('click', (e) => {
     const button = e.target.closest('[data-order]');
     if (!button) return;
@@ -1481,19 +1697,17 @@ function bind() {
     S.labels = e.target.checked;
     save();
   });
-  $('#battle').addEventListener('change', (e) => {
-    S.battle = e.target.checked;
-    buildRacers();
-    updateRivalButton();
-    save();
+  $('#mode-bar').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-mode]');
+    if (button) setMode(button.dataset.mode === 'battle');
   });
+  $('#duel-a').addEventListener('change', (e) => chooseRacer(0, e.target.value));
+  $('#duel-b').addEventListener('change', (e) => chooseRacer(1, e.target.value));
+  $('#btn-swap').addEventListener('click', swapRacers);
   $('#btn-add-rival').addEventListener('click', () => {
     if (S.rivals.length >= LIMITS.maxRivals) return;
-    const taken = new Set(racerIds());
-    const next = ['merge', 'heap', 'insertion', 'shell', 'bubble', 'quick'].find((id) => !taken.has(id));
-    S.rivals.push(next || 'bubble');
-    buildRacers();
-    updateRivalButton();
+    S.rivals.push(nextRival(racerIds()));
+    syncRacers();
     save();
   });
 
@@ -1521,17 +1735,25 @@ function bind() {
   $('#btn-photo-clear').addEventListener('click', clearPhoto);
 
   $('#btn-record').addEventListener('click', startRecording);
+  // the pace of the recording, in operations per second — also while it runs
+  $('#video-speed').addEventListener('input', (e) => setPace(speedToOps(Number(e.target.value))));
+  $('#pace').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-pace]');
+    if (!button) return;
+    const kind = button.dataset.pace;
+    if (kind === 'auto') {
+      setAutoPace();
+      return;
+    }
+    let base = video.rate;
+    if (!(base > 0)) {
+      const { totals } = measureRuns();
+      base = plannedRate(totals, plannedSeconds(Math.max(...totals)));
+    }
+    setPace(base * (kind === 'faster' ? 2 : 0.5));
+  });
 
-  for (const button of $$('.tab-btn')) {
-    button.addEventListener('click', () => {
-      for (const other of $$('.tab-btn')) {
-        const on = other === button;
-        other.classList.toggle('active', on);
-        other.setAttribute('aria-selected', on ? 'true' : 'false');
-      }
-      for (const id of ['look', 'data', 'sound', 'video']) $(`#tab-${id}`).hidden = id !== button.dataset.tab;
-    });
-  }
+  for (const button of $$('.tab-btn')) button.addEventListener('click', () => showTab(button.dataset.tab));
 
   window.addEventListener('keydown', (e) => {
     resumeAudio();
@@ -1588,7 +1810,7 @@ function init() {
   $('#volume').value = String(S.volume);
   $('#count').value = String(nToSlider(S.n));
   $('#labels').checked = S.labels;
-  $('#battle').checked = S.battle;
+  $('#video-speed').value = String(S.speed);
 
   applyLang();
   buildRacers();

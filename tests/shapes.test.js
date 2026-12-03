@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { SHAPES, SHAPE_BY_ID, getShape, gridDims, geometryFor } from '../js/shapes.js';
+import { SHAPES, SHAPE_BY_ID, GLYPHS, GLYPH_BY_ID, DEFAULT_GLYPH, getShape, gridDims, geometryFor } from '../js/shapes.js';
 import { makeValues } from '../js/algorithms.js';
 import { mockContext, mulberry32 } from './helpers.js';
 
@@ -111,33 +111,199 @@ test('every shape draws exactly one primitive per element', () => {
   }
 });
 
-test('drawing stays inside the box', () => {
+test('drawing stays inside the box, whatever the element glyph', () => {
   const eps = 1;
-  for (const shape of SHAPES) {
-    for (const n of [1, 2, 5, 16, 64, 300]) {
-      for (const [w, h] of BOXES) {
-        for (const k of [0.2, 0.3, 1, 1.5, 2]) {
-          for (const angle of [0, 1.3]) {
-            const ctx = mockContext({ roundRect: true });
-            shape.draw(ctx, geometryFor(shape, n, w, h), scene(n, { k, angle }));
-            const where = `${shape.id} n=${n} ${w}x${h} k=${k}`;
-            for (const c of ctx.calls) {
-              const a = c.args;
-              if (c.op === 'roundRect') {
-                assert.ok(a[0] >= -eps && a[1] >= -eps && a[0] + a[2] <= w + eps && a[1] + a[3] <= h + eps, `${where} roundRect`);
-              } else if (c.op === 'moveTo' || c.op === 'lineTo') {
-                assert.ok(a[0] >= -eps && a[0] <= w + eps && a[1] >= -eps && a[1] <= h + eps, `${where} ${c.op}`);
-              } else if (c.op === 'arc') {
-                assert.ok(a[0] - a[2] >= -eps && a[0] + a[2] <= w + eps, `${where} arc x`);
-                assert.ok(a[1] - a[2] >= -eps && a[1] + a[2] <= h + eps, `${where} arc y`);
-                assert.ok(a[2] > 0 && Number.isFinite(a[3]) && Number.isFinite(a[4]), `${where} arc radius`);
-              } else if (c.op === 'fillRect') {
-                assert.ok(a[0] >= -eps && a[1] >= -eps && a[0] + a[2] <= w + eps && a[1] + a[3] <= h + eps, `${where} rect`);
+  for (const glyph of GLYPHS) {
+    for (const shape of SHAPES) {
+      for (const n of [1, 2, 5, 16, 64, 300]) {
+        for (const [w, h] of BOXES) {
+          for (const k of [0.2, 0.3, 1, 1.5, 2]) {
+            for (const angle of [0, 1.3]) {
+              const ctx = mockContext({ roundRect: true });
+              shape.draw(ctx, geometryFor(shape, n, w, h), scene(n, { k, angle, glyph: glyph.id }));
+              const where = `${glyph.id} ${shape.id} n=${n} ${w}x${h} k=${k}`;
+              for (const c of ctx.calls) {
+                const a = c.args;
+                if (c.op === 'roundRect') {
+                  assert.ok(a[0] >= -eps && a[1] >= -eps && a[0] + a[2] <= w + eps && a[1] + a[3] <= h + eps, `${where} roundRect`);
+                } else if (c.op === 'moveTo' || c.op === 'lineTo') {
+                  assert.ok(a[0] >= -eps && a[0] <= w + eps && a[1] >= -eps && a[1] <= h + eps, `${where} ${c.op}`);
+                } else if (c.op === 'arc') {
+                  assert.ok(a[0] - a[2] >= -eps && a[0] + a[2] <= w + eps, `${where} arc x`);
+                  assert.ok(a[1] - a[2] >= -eps && a[1] + a[2] <= h + eps, `${where} arc y`);
+                  assert.ok(a[2] > 0 && Number.isFinite(a[3]) && Number.isFinite(a[4]), `${where} arc radius`);
+                } else if (c.op === 'fillRect') {
+                  assert.ok(a[0] >= -eps && a[1] >= -eps && a[0] + a[2] <= w + eps && a[1] + a[3] <= h + eps, `${where} rect`);
+                }
               }
             }
           }
         }
       }
+    }
+  }
+});
+
+/** The outlines a shape drew, one list of corners per element. */
+function outlines(ctx) {
+  const polys = [];
+  for (const c of ctx.calls) {
+    if (c.op === 'moveTo') polys.push([c.args]);
+    else if (c.op === 'lineTo') polys[polys.length - 1].push(c.args);
+  }
+  return polys;
+}
+
+const POLYGONS = [
+  ['square', 4],
+  ['triangle', 3],
+  ['diamond', 4],
+  ['star', 10],
+  ['hexagon', 6],
+];
+
+test('six element glyphs, round by default', () => {
+  assert.deepEqual(
+    GLYPHS.map((g) => g.id),
+    ['circle', 'square', 'triangle', 'diamond', 'star', 'hexagon'],
+  );
+  for (const g of GLYPHS) assert.ok(g.name.ru && g.name.en, `${g.id} is translated`);
+  assert.equal(DEFAULT_GLYPH, 'circle');
+  assert.equal(GLYPH_BY_ID.circle, GLYPHS[0]);
+  assert.equal(GLYPH_BY_ID.nope, undefined);
+  // the polygons of the five others; the circle is the plain arc
+  assert.equal(POLYGONS.length, GLYPHS.length - 1);
+});
+
+test('every glyph draws exactly one primitive per element', () => {
+  for (const glyph of GLYPHS) {
+    for (const shape of SHAPES) {
+      for (const n of [1, 2, 8, 64, 300]) {
+        for (const roundRect of [false, true]) {
+          const ctx = mockContext({ roundRect });
+          shape.draw(ctx, geometryFor(shape, n, 800, 600), scene(n, { glyph: glyph.id }));
+          assert.equal(primitives(ctx).length, n, `${glyph.id} ${shape.id} n=${n}`);
+        }
+      }
+    }
+  }
+});
+
+test('a glyph fits the box of a circle of the same radius', () => {
+  const n = 9;
+  const g = geometryFor('scatter', n, 800, 600);
+  const r = Math.max(0.6, g.cell * 0.5 * 0.86);
+  for (const [id, corners] of POLYGONS) {
+    const ctx = mockContext();
+    scatter.draw(ctx, g, scene(n, { glyph: id, done: new Uint8Array(n).fill(1) }));
+    const polys = outlines(ctx);
+    assert.equal(polys.length, n, `${id}: one outline per dot`);
+    polys.forEach((pts, i) => {
+      assert.equal(pts.length, corners, `${id}: corners of dot ${i}`);
+      const cx = g.x0 + ((i % g.cols) + 0.5) * g.cell;
+      const cy = g.y0 + (Math.floor(i / g.cols) + 0.5) * g.cell;
+      for (const [x, y] of pts) {
+        assert.ok(Math.abs(x - cx) <= r + 1e-9 && Math.abs(y - cy) <= r + 1e-9, `${id}: dot ${i} stays in the box of its circle`);
+      }
+      if (id !== 'square') {
+        const top = pts.reduce((a, b) => (b[1] < a[1] ? b : a));
+        assert.ok(Math.abs(top[0] - cx) < 1e-9, `${id}: dot ${i} points up`);
+      }
+    });
+  }
+  // the triangle really is a triangle: a wide base below, the apex above
+  const ctx = mockContext();
+  scatter.draw(ctx, g, scene(n, { glyph: 'triangle', done: new Uint8Array(n).fill(1) }));
+  const pts = outlines(ctx)[0];
+  const lowest = Math.max(...pts.map((q) => q[1]));
+  const base = pts.filter((p) => p[1] === lowest);
+  assert.equal(base.length, 2, 'two corners on the base line');
+  const mid = g.x0 + 0.5 * g.cell;
+  assert.ok(base[0][0] > mid && base[1][0] < mid, 'one corner on each side of the centre');
+  assert.ok(pts[0][1] < lowest, 'the apex is above the base');
+});
+
+test('bars stretch the glyph from the base line to the top of the bar', () => {
+  const n = 8;
+  const g = geometryFor('bars', n, 800, 600);
+  const s = scene(n);
+  const bw = Math.max(1, g.slot * 0.84);
+  for (const [id] of POLYGONS) {
+    const ctx = mockContext();
+    bars.draw(ctx, g, scene(n, { glyph: id, done: new Uint8Array(n).fill(1) }));
+    const polys = outlines(ctx);
+    assert.equal(polys.length, n, `${id}: one bar per element`);
+    polys.forEach((pts, i) => {
+      const hh = (g.maxH * s.values[i]) / n;
+      const mid = g.x0 + (i + 0.5) * g.slot;
+      const xs = pts.map((p) => p[0]);
+      const ys = pts.map((p) => p[1]);
+      assert.ok(Math.abs(Math.max(...ys) - g.base) < 1e-9, `${id}: bar ${i} stands on the base line`);
+      assert.ok(Math.abs(g.base - hh - Math.min(...ys)) < 1e-9, `${id}: bar ${i} is as tall as its value`);
+      assert.ok(Math.min(...xs) >= mid - bw / 2 - 1e-9 && Math.max(...xs) <= mid + bw / 2 + 1e-9, `${id}: bar ${i} stays in its slot`);
+    });
+  }
+});
+
+test('the spectrum centres the glyph on the middle line', () => {
+  const n = 8;
+  const g = geometryFor('spectrum', n, 800, 600);
+  const s = scene(n);
+  for (const [id] of POLYGONS) {
+    const ctx = mockContext();
+    spectrum.draw(ctx, g, scene(n, { glyph: id, done: new Uint8Array(n).fill(1) }));
+    const polys = outlines(ctx);
+    assert.equal(polys.length, n, `${id}: one bar per element`);
+    polys.forEach((pts, i) => {
+      const hh = (g.maxH * s.values[i]) / n;
+      const ys = pts.map((p) => p[1]);
+      assert.ok(Math.abs(Math.min(...ys) - (g.mid - hh / 2)) < 1e-9, `${id}: bar ${i} top`);
+      assert.ok(Math.abs(Math.max(...ys) - (g.mid + hh / 2)) < 1e-9, `${id}: bar ${i} bottom`);
+    });
+  }
+});
+
+test('the wheel turns the glyph along the spoke', () => {
+  const n = 8;
+  const g = geometryFor('wheel', n, 800, 600);
+  const s = scene(n);
+  const lw = Math.max(0.75, g.lw0);
+  for (const [id] of POLYGONS) {
+    const ctx = mockContext();
+    wheel.draw(ctx, g, scene(n, { glyph: id, done: new Uint8Array(n).fill(1) }));
+    const polys = outlines(ctx);
+    assert.equal(polys.length, n, `${id}: one spoke per element`);
+    polys.forEach((pts, i) => {
+      const a = -Math.PI / 2 + i * g.step;
+      const r1 = g.r0 + ((g.R - g.r0) * s.values[i]) / n;
+      for (const [x, y] of pts) {
+        const dx = x - g.cx;
+        const dy = y - g.cy;
+        const along = dx * Math.cos(a) + dy * Math.sin(a);
+        const across = Math.abs(-dx * Math.sin(a) + dy * Math.cos(a));
+        assert.ok(along >= g.r0 - 1e-9 && along <= r1 + 1e-9, `${id}: spoke ${i} runs from the hub to its end`);
+        assert.ok(across <= lw / 2 + 1e-9, `${id}: spoke ${i} is no wider than its line`);
+      }
+    });
+  }
+  // the tip of a triangle spoke points outwards
+  const ctx = mockContext();
+  wheel.draw(ctx, g, scene(n, { glyph: 'triangle', done: new Uint8Array(n).fill(1) }));
+  const first = outlines(ctx)[0];
+  const far = (p) => Math.hypot(p[0] - g.cx, p[1] - g.cy);
+  const apex = first.reduce((a, b) => (far(b) > far(a) ? b : a));
+  assert.ok(Math.abs(apex[0] - g.cx) < 1e-9 && apex[1] < g.cy, 'the apex of the first spoke is straight up, at the outer end');
+});
+
+test('tiles, sunburst, rose and honeycomb keep their own shape', () => {
+  const n = 12;
+  const own = { tiles: 'roundRect', sunburst: 'arc', rose: 'arc', hex: 'lineTo' };
+  for (const [shapeId, op] of Object.entries(own)) {
+    for (const glyph of GLYPHS) {
+      const ctx = mockContext({ roundRect: true });
+      SHAPE_BY_ID[shapeId].draw(ctx, geometryFor(shapeId, n, 800, 600), scene(n, { glyph: glyph.id }));
+      assert.ok(ctx.calls.some((c) => c.op === op), `${shapeId} with ${glyph.id} still draws ${op}`);
+      assert.equal(primitives(ctx).length, n, `${shapeId} with ${glyph.id}`);
     }
   }
 });
@@ -417,4 +583,4 @@ test('hex packs regular hexagons in shifted rows', () => {
   assert.ok(g.cols * g.rows < 64 + g.cols, 'no empty row');
 });
 
-const { bars, tiles, pyramid, diagonal, spectrum, rose, tree, hex } = SHAPE_BY_ID;
+const { bars, scatter, tiles, wheel, pyramid, diagonal, spectrum, rose, tree, hex } = SHAPE_BY_ID;

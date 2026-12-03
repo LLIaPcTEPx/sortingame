@@ -43,10 +43,37 @@ test('ids are unique and every element the script looks up exists', () => {
   assert.ok(wanted.length > 40, 'the script really uses the page');
   for (const id of new Set(wanted)) assert.ok(ids.includes(id), `#${id} exists in index.html`);
   // ids that the script builds from a template
-  for (const tab of ['look', 'data', 'sound', 'video']) assert.ok(ids.includes(`tab-${tab}`), `#tab-${tab}`);
+  for (const tab of ['look', 'data', 'battle', 'sound', 'video']) assert.ok(ids.includes(`tab-${tab}`), `#tab-${tab}`);
   for (const key of ['comparisons', 'swaps', 'writes', 'reads', 'ops', 'time']) {
     assert.ok(ids.includes(`st-${key}`), `#st-${key}`);
   }
+});
+
+test('the page has a mode switch, a battle setup, element glyphs and a live video preview', () => {
+  // one algorithm or a battle, right above the stage
+  assert.match(html, /class="mode-bar"[^>]*id="mode-bar"/);
+  assert.match(html, /data-mode="solo"/);
+  assert.match(html, /data-mode="battle"/);
+  // the battle tab: two racers, a swap button, the shared look
+  assert.match(html, /id="tab-battle"/);
+  assert.match(html, /id="duel-a"/);
+  assert.match(html, /id="duel-b"/);
+  assert.match(html, /id="btn-swap"/);
+  assert.match(html, /id="shapes-battle"/);
+  assert.match(html, /id="gradients-battle"/);
+  assert.match(html, /id="backgrounds-battle"/);
+  assert.doesNotMatch(html, /id="battle"/, 'the old checkbox is gone');
+  // what the elements look like
+  assert.match(html, /id="glyphs"/);
+  // the recording: its speed can be changed while it runs, the frames are shown live
+  assert.match(html, /id="video-speed"/);
+  assert.match(html, /id="pace"/);
+  assert.match(html, /data-pace="auto"/);
+  assert.match(html, /data-pace="faster"/);
+  assert.match(html, /data-pace="slower"/);
+  assert.match(html, /id="video-frame"/);
+  assert.match(app, /\$\('#video-frame'\)\.prepend\(canvas\)/);
+  assert.match(app, /function setPace\(rate\)/);
 });
 
 test('every translated key used by the page or the script exists in both languages', () => {

@@ -7,6 +7,7 @@ import {
   MIN_VIDEO_FRAMES,
   pickMimeType,
   shouldStopRecording,
+  fitRate,
   VideoRecorder,
 } from '../js/video.js';
 
@@ -125,6 +126,17 @@ test('a recording stops when its time is up and a few frames are in the file', (
   // a longer video gets a proportionally longer grace period
   assert.equal(shouldStopRecording({ frames: 2, elapsed: 60, seconds: 20 }), false);
   assert.equal(shouldStopRecording({ frames: 2, elapsed: 75, seconds: 20 }), true);
+});
+
+test('fitRate paces the remaining work into the time that is left', () => {
+  assert.equal(fitRate(1000, 10), 100);
+  assert.equal(fitRate(300, 3.7), 300 / 3.7);
+  assert.equal(fitRate(1000, 0), 2000, 'never less than half a second');
+  assert.equal(fitRate(1000, -5), 2000);
+  assert.equal(fitRate(1000, 0.1, 1), 1000, 'the minimum can be a whole second');
+  assert.equal(fitRate(0, 10), 1, 'nothing left: one operation per second');
+  assert.equal(fitRate(10, 1e9), 1);
+  assert.ok(Number.isFinite(fitRate(3_000_000, 5)));
 });
 
 test('pickMimeType prefers MP4, then WebM with an explicit codec', () => {

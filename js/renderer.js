@@ -7,7 +7,7 @@
  */
 
 import { buildLUT } from './gradients.js';
-import { geometryFor, getShape } from './shapes.js';
+import { geometryFor, getShape, GLYPH_BY_ID, DEFAULT_GLYPH } from './shapes.js';
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
@@ -284,6 +284,7 @@ export function drawScene(ctx, w, h, view, opts = {}) {
     dim: view.dim ?? bg.dim,
     k: (view.size ?? 100) / 100,
     angle: view.angle || 0,
+    glyph: GLYPH_BY_ID[view.glyph] ? view.glyph : DEFAULT_GLYPH,
     photo: view.photo || null,
   };
   const geom = geometryFor(shape, n, w, h, { square: !!view.photo && shape.id === 'tiles' });

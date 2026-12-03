@@ -8,7 +8,7 @@
 
 import { ALG_BY_ID, ORDERS } from './algorithms.js';
 import { GRADIENT_BY_ID, CUSTOM_ID, DEFAULT_CUSTOM, normalizeStops, parseStops, serializeStops } from './gradients.js';
-import { SHAPE_BY_ID } from './shapes.js';
+import { SHAPE_BY_ID, GLYPH_BY_ID, DEFAULT_GLYPH } from './shapes.js';
 import { BACKGROUND_BY_ID } from './renderer.js';
 import { VOICE_BY_ID } from './sound.js';
 import { LANGS } from './i18n.js';
@@ -29,6 +29,7 @@ export const DURATIONS = [5, 10, 20, 0];
 export const DEFAULTS = Object.freeze({
   alg: 'quick',
   shape: 'wheel',
+  glyph: DEFAULT_GLYPH,
   order: 'shuffle',
   n: 64,
   gradient: 'rainbow',
@@ -52,6 +53,14 @@ export const STORAGE_KEY = 'sortingame.v1';
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
+/** Good opponents for a new racer, in the order they are tried. */
+const RIVAL_PREFERENCE = ['merge', 'heap', 'insertion', 'shell', 'bubble', 'quick'];
+
+/** An algorithm that none of the racers in `taken` uses yet. */
+export function nextRival(taken) {
+  return RIVAL_PREFERENCE.find((id) => !taken.includes(id)) || RIVAL_PREFERENCE[0];
+}
+
 function toBool(v, fallback) {
   if (typeof v === 'boolean') return v;
   if (v === '1' || v === 1 || v === 'true') return true;
@@ -72,13 +81,16 @@ export function sanitize(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const pick = (v, ok, d) => (ok(v) ? v : d);
   const custom = normalizeStops(r.custom && r.custom.stops) || normalizeStops(DEFAULT_CUSTOM.stops);
+  const alg = pick(r.alg, (v) => !!ALG_BY_ID[v], DEFAULTS.alg);
+  // every racer sorts with its own algorithm: rivals are valid, unique and never the main one
   let rivals = Array.isArray(r.rivals)
-    ? r.rivals.filter((id, k, arr) => ALG_BY_ID[id] && arr.indexOf(id) === k).slice(0, LIMITS.maxRivals)
-    : DEFAULTS.rivals.slice();
-  if (!rivals.length) rivals = DEFAULTS.rivals.slice();
+    ? r.rivals.filter((id, k, arr) => ALG_BY_ID[id] && id !== alg && arr.indexOf(id) === k).slice(0, LIMITS.maxRivals)
+    : DEFAULTS.rivals.filter((id) => id !== alg);
+  if (!rivals.length) rivals = [nextRival([alg])];
   return {
-    alg: pick(r.alg, (v) => !!ALG_BY_ID[v], DEFAULTS.alg),
+    alg,
     shape: pick(r.shape, (v) => !!SHAPE_BY_ID[v], DEFAULTS.shape),
+    glyph: pick(r.glyph, (v) => !!GLYPH_BY_ID[v], DEFAULTS.glyph),
     order: pick(r.order, (v) => ORDERS.includes(v), DEFAULTS.order),
     n: toInt(r.n, LIMITS.n, DEFAULTS.n),
     gradient: pick(r.gradient, (v) => v === CUSTOM_ID || !!GRADIENT_BY_ID[v], DEFAULTS.gradient),
@@ -99,6 +111,27 @@ export function sanitize(raw) {
   };
 }
 
+/**
+ * Give racer `index` (0 is the main algorithm, 1… are its rivals) another
+ * algorithm. Racers never share an algorithm: when the choice is already
+ * taken, the two racers swap.
+ *
+ * @param {object} state
+ * @param {number} index
+ * @param {string} id
+ * @returns {object} a new, complete settings object
+ */
+export function pickRacer(state, index, id) {
+  const s = sanitize(state);
+  if (!ALG_BY_ID[id]) return s;
+  const ids = [s.alg, ...s.rivals];
+  if (!Number.isInteger(index) || index < 0 || index >= ids.length) return s;
+  const other = ids.indexOf(id);
+  if (other !== -1 && other !== index) ids[other] = ids[index];
+  ids[index] = id;
+  return sanitize({ ...s, alg: ids[0], rivals: ids.slice(1) });
+}
+
 /** Query string with everything that differs from the defaults (may be empty). */
 export function toQuery(state) {
   const s = sanitize(state);
@@ -108,6 +141,7 @@ export function toQuery(state) {
   };
   set('alg', s.alg, DEFAULTS.alg);
   set('shape', s.shape, DEFAULTS.shape);
+  set('glyph', s.glyph, DEFAULTS.glyph);
   set('order', s.order, DEFAULTS.order);
   set('n', s.n, DEFAULTS.n);
   set('grad', s.gradient, DEFAULTS.gradient);
@@ -142,6 +176,7 @@ export function fromQuery(search, base = DEFAULTS) {
   };
   str('alg', 'alg');
   str('shape', 'shape');
+  str('glyph', 'glyph');
   str('order', 'order');
   str('grad', 'gradient');
   str('bg', 'bg');

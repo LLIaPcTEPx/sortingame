@@ -37,6 +37,19 @@ export function pickMimeType(recorder = globalThis.MediaRecorder) {
 export const MIN_VIDEO_FRAMES = 5;
 
 /**
+ * Operations per second that make `remaining` operations take `secondsLeft`
+ * seconds — the pace of an automatic recording. Never less than one second's
+ * worth of time is used, so a sort that is already late does not explode.
+ *
+ * @param {number} remaining   operations the slowest racer still has to do
+ * @param {number} secondsLeft seconds left for them
+ * @param {number} [minSeconds]
+ */
+export function fitRate(remaining, secondsLeft, minSeconds = 0.5) {
+  return Math.max(1, remaining / Math.max(minSeconds, secondsLeft));
+}
+
+/**
  * Whether a recording may stop now.
  *
  * A slow device may draw only a handful of frames in the requested time, and a

@@ -144,6 +144,26 @@ test('drawScene paints the background and one primitive per element', () => {
   }
 });
 
+test('drawScene draws the chosen element glyph', () => {
+  const n = 16;
+  const count = (ctx, op) => ctx.calls.filter((c) => c.op === op).length;
+  const round = mockContext();
+  drawScene(round, 800, 600, view(n, { shape: 'scatter' }), { background: false });
+  assert.equal(count(round, 'arc'), n, 'round by default');
+  const square = mockContext();
+  drawScene(square, 800, 600, view(n, { shape: 'scatter', glyph: 'square' }), { background: false });
+  assert.equal(count(square, 'arc'), 0);
+  assert.equal(count(square, 'fill'), n);
+  assert.equal(count(square, 'lineTo'), 3 * n, 'four corners per square');
+  const tri = mockContext();
+  drawScene(tri, 800, 600, view(n, { shape: 'bars', glyph: 'triangle' }), { background: false });
+  assert.equal(count(tri, 'fill'), n);
+  assert.equal(count(tri, 'fillRect'), 0, 'no plain bars any more');
+  const unknown = mockContext();
+  drawScene(unknown, 800, 600, view(n, { shape: 'scatter', glyph: 'nope' }), { background: false });
+  assert.equal(count(unknown, 'arc'), n, 'an unknown glyph falls back to circles');
+});
+
 test('drawScene can skip the background', () => {
   const ctx = mockContext();
   drawScene(ctx, 800, 600, view(16), { background: false });
