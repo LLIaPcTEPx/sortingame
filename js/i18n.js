@@ -6,6 +6,9 @@
 
 export const LANGS = ['ru', 'en'];
 
+/** The language of the interface until the visitor picks another one. */
+export const DEFAULT_LANG = 'en';
+
 export const STRINGS = {
   ru: {
     title: 'sortingame — визуализатор сортировок со звуком',
@@ -67,7 +70,7 @@ export const STRINGS = {
     size: 'Размер',
     spin: 'Вращение',
     labels: 'Подписи на холсте',
-    spinHint: 'Вращение заметно на круглых формах: колесо, спираль, кольцо, солнце.',
+    spinHint: 'Вращение заметно на формах, собранных вокруг центра: колесо, спираль, кольцо, солнце, улитка, роза, сердце.',
 
     count: 'Элементов',
     order: 'Начальный порядок',
@@ -178,7 +181,7 @@ export const STRINGS = {
     size: 'Size',
     spin: 'Spin',
     labels: 'Labels on canvas',
-    spinHint: 'Spin is visible on the round shapes: wheel, spiral, ring, sunburst.',
+    spinHint: 'Spin is visible on the shapes built around the centre: wheel, spiral, ring, sunburst, snail, rose, heart.',
 
     count: 'Elements',
     order: 'Start order',
@@ -230,10 +233,15 @@ export const STRINGS = {
   },
 };
 
-/** Pick the interface language from a browser language tag. */
-export function detectLang(tag) {
-  const l = String(tag || '').toLowerCase();
-  return /^(ru|uk|be|kk|ky|mn)([-_]|$)/.test(l) ? 'ru' : 'en';
+/**
+ * The language to start with: the stored choice when it is one we have,
+ * English otherwise (whatever the browser says).
+ *
+ * @param {string | null | undefined} stored
+ * @returns {'ru'|'en'}
+ */
+export function initialLang(stored) {
+  return LANGS.includes(stored) ? stored : DEFAULT_LANG;
 }
 
 /**

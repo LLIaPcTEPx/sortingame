@@ -38,10 +38,26 @@ function allFinite(value, path = 'geom') {
   }
 }
 
-test('seven shapes with names in both languages', () => {
+test('fifteen shapes with names in both languages', () => {
   assert.deepEqual(
     SHAPES.map((s) => s.id),
-    ['wheel', 'spiral', 'bars', 'scatter', 'ring', 'sunburst', 'tiles'],
+    [
+      'wheel',
+      'spiral',
+      'bars',
+      'scatter',
+      'ring',
+      'sunburst',
+      'tiles',
+      'pyramid',
+      'diagonal',
+      'spectrum',
+      'snail',
+      'rose',
+      'heart',
+      'tree',
+      'hex',
+    ],
   );
   for (const s of SHAPES) {
     assert.ok(s.name.ru && s.name.en, `${s.id} is translated`);
@@ -102,12 +118,14 @@ test('drawing stays inside the box', () => {
       for (const [w, h] of BOXES) {
         for (const k of [0.2, 0.3, 1, 1.5, 2]) {
           for (const angle of [0, 1.3]) {
-            const ctx = mockContext();
+            const ctx = mockContext({ roundRect: true });
             shape.draw(ctx, geometryFor(shape, n, w, h), scene(n, { k, angle }));
             const where = `${shape.id} n=${n} ${w}x${h} k=${k}`;
             for (const c of ctx.calls) {
               const a = c.args;
-              if (c.op === 'moveTo' || c.op === 'lineTo') {
+              if (c.op === 'roundRect') {
+                assert.ok(a[0] >= -eps && a[1] >= -eps && a[0] + a[2] <= w + eps && a[1] + a[3] <= h + eps, `${where} roundRect`);
+              } else if (c.op === 'moveTo' || c.op === 'lineTo') {
                 assert.ok(a[0] >= -eps && a[0] <= w + eps && a[1] >= -eps && a[1] <= h + eps, `${where} ${c.op}`);
               } else if (c.op === 'arc') {
                 assert.ok(a[0] - a[2] >= -eps && a[0] + a[2] <= w + eps, `${where} arc x`);
@@ -181,4 +199,222 @@ test('tiles draw the pieces of a picture', () => {
   assert.equal(ctx.calls.filter((c) => c.op === 'fillRect').length, 1, 'one highlight overlay');
 });
 
-const { bars, tiles } = SHAPE_BY_ID;
+test('pyramid stacks rows of 1, 2, 3 … dots', () => {
+  const g = geometryFor('pyramid', 6, 800, 600);
+  assert.equal(g.rows, 3);
+  assert.equal(geometryFor('pyramid', 7, 800, 600).rows, 4, 'one more dot needs a new row');
+  assert.equal(geometryFor('pyramid', 1, 800, 600).rows, 1);
+  const dotsOf = (n) => {
+    const ctx = mockContext();
+    pyramid.draw(ctx, geometryFor('pyramid', n, 800, 600), scene(n, { done: new Uint8Array(n).fill(1) }));
+    return ctx.calls.filter((c) => c.op === 'arc').map((c) => c.args);
+  };
+  const d = dotsOf(6);
+  assert.ok(Math.abs(d[0][0] - 400) < 1e-9, 'the apex is centred');
+  assert.ok(Math.abs(d[1][1] - d[2][1]) < 1e-9, 'two dots in the second row');
+  assert.ok(Math.abs(d[2][0] - d[1][0] - g.cell) < 1e-9, 'one cell apart');
+  assert.ok(Math.abs(d[3][1] - d[4][1]) < 1e-9 && Math.abs(d[4][1] - d[5][1]) < 1e-9, 'three dots in the third row');
+  assert.ok(Math.abs(d[5][0] - d[3][0] - 2 * g.cell) < 1e-9, 'one cell apart');
+  assert.ok(d[1][1] > d[0][1] && d[3][1] > d[1][1], 'rows go down');
+  // the last row is centred even when it is not full
+  const part = dotsOf(4);
+  assert.ok(Math.abs(part[3][0] - 400) < 1e-9, 'a single dot of the last row sits in the middle');
+});
+
+test('diagonal puts every dot at its value: sorted values form a rising line', () => {
+  const n = 16;
+  const ctx = mockContext();
+  diagonal.draw(ctx, geometryFor('diagonal', n, 800, 600), scene(n, { values: makeValues(n, 'sorted') }));
+  const dots = ctx.calls.filter((c) => c.op === 'arc').map((c) => c.args);
+  assert.equal(dots.length, n);
+  const g = geometryFor('diagonal', n, 800, 600);
+  for (let i = 1; i < n; i++) {
+    assert.ok(dots[i][0] > dots[i - 1][0], 'x follows the index');
+    assert.ok(dots[i][1] < dots[i - 1][1], 'y follows the value');
+    const slope = (dots[i][1] - dots[i - 1][1]) / (dots[i][0] - dots[i - 1][0]);
+    assert.ok(Math.abs(slope + g.step / g.slot) < 1e-9, 'a straight line through the whole box');
+  }
+  // a shuffled array is all over the box
+  const mixed = mockContext();
+  diagonal.draw(mixed, g, scene(n));
+  const ys = mixed.calls.filter((c) => c.op === 'arc').map((c) => c.args[1]);
+  assert.ok(Math.max(...ys) - Math.min(...ys) > 0.9 * (600 - 2 * g.base + 2 * g.base - 54), 'the dots use the height');
+});
+
+test('spectrum mirrors the bars around the middle', () => {
+  const n = 16;
+  const ctx = mockContext();
+  spectrum.draw(ctx, geometryFor('spectrum', n, 800, 600), scene(n, { done: new Uint8Array(n).fill(1) }));
+  const rects = ctx.calls.filter((c) => c.op === 'fillRect').map((c) => c.args);
+  const s = scene(n);
+  for (let i = 0; i < n; i++) {
+    const [x, y, w, h] = rects[i];
+    assert.ok(Math.abs(y + h / 2 - 300) < 1e-9, `bar ${i} is centred`);
+    assert.ok(Math.abs(h - (600 * 0.91 * s.values[i]) / n) < 1e-6, `bar ${i} grows with the value`);
+    assert.ok(x >= 0 && x + w <= 800);
+  }
+});
+
+test('snail walks a square spiral with equal steps', () => {
+  for (const n of [1, 2, 5, 16, 64, 300]) {
+    const g = geometryFor('snail', n, 800, 600);
+    const step = g.dot * 2;
+    for (let i = 1; i < n; i++) {
+      const d = Math.hypot(g.xs[i] - g.xs[i - 1], g.ys[i] - g.ys[i - 1]);
+      assert.ok(Math.abs(d - step) < 1e-6, `n=${n}: dot ${i} is one step away`);
+    }
+    // every dot stays in the circle the shape is spun in
+    for (let i = 0; i < n; i++) assert.ok(Math.hypot(g.xs[i] - g.cx, g.ys[i] - g.cy) <= 288, `n=${n}: dot ${i}`);
+  }
+  const g = geometryFor('snail', 16, 800, 600);
+  // right, up, left, left, down: the first two sides have one step, the next two have two
+  const turns = [0, 1, 2, 3, 4].map((i) => [g.xs[i + 1] - g.xs[i], g.ys[i + 1] - g.ys[i]]);
+  const near = (a, b) => Math.abs(a - b) < 1e-9;
+  assert.ok(near(turns[0][0], g.dot * 2) && near(turns[0][1], 0), 'right');
+  assert.ok(near(turns[1][1], -g.dot * 2) && near(turns[1][0], 0), 'up');
+  assert.ok(near(turns[2][0], -g.dot * 2) && near(turns[2][1], 0), 'left');
+  assert.ok(near(turns[3][0], -g.dot * 2) && near(turns[3][1], 0), 'left again');
+  assert.ok(near(turns[4][1], g.dot * 2) && near(turns[4][0], 0), 'down');
+});
+
+test('rose draws wedges whose radius grows with the value', () => {
+  const n = 24;
+  const ctx = mockContext();
+  rose.draw(ctx, geometryFor('rose', n, 800, 600), scene(n, { done: new Uint8Array(n).fill(1) }));
+  const s = scene(n);
+  const g = geometryFor('rose', n, 800, 600);
+  const wedges = ctx.calls.filter((c) => c.op === 'arc').map((c) => c.args);
+  assert.equal(wedges.length, n);
+  for (let i = 0; i < n; i++) {
+    assert.ok(Math.abs(wedges[i][2] - (g.r0 + ((g.R - g.r0) * s.values[i]) / n)) < 1e-6, `wedge ${i}`);
+    assert.ok(wedges[i][4] > wedges[i][3], 'a positive sweep');
+    assert.ok(wedges[i][4] - wedges[i][3] < (Math.PI * 2) / n, 'narrower than its slot');
+  }
+});
+
+// the heart curve itself, densely sampled and centred on its bounding box
+function heartCurve() {
+  const pts = [];
+  for (let j = 0; j < 3600; j++) {
+    const t = (j / 3600) * Math.PI * 2;
+    const sn = Math.sin(t);
+    pts.push([16 * sn ** 3, -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t))]);
+  }
+  const xs = pts.map((q) => q[0]);
+  const ys = pts.map((q) => q[1]);
+  const mx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const my = (Math.min(...ys) + Math.max(...ys)) / 2;
+  return pts.map(([x, y]) => [x - mx, y - my]);
+}
+
+test('heart lays its dots evenly along the curve', () => {
+  const curve = heartCurve();
+  for (const n of [1, 2, 5, 16, 64, 300]) {
+    const g = geometryFor('heart', n, 800, 600);
+    // every dot lies on the curve …
+    for (let i = 0; i < n; i++) {
+      const u = (g.xs[i] - g.cx) / g.scale;
+      const v = (g.ys[i] - g.cy) / g.scale;
+      let best = Infinity;
+      for (const [x, y] of curve) best = Math.min(best, Math.hypot(x - u, y - v));
+      assert.ok(best < 0.2, `n=${n}: dot ${i} is ${best} away from the curve`);
+      assert.ok(Math.hypot(g.xs[i] - g.cx, g.ys[i] - g.cy) <= 288, `n=${n}: dot ${i}`);
+    }
+    // … and no stretch of the curve is left empty
+    if (n > 1) {
+      const gaps = [];
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        gaps.push(Math.hypot(g.xs[i] - g.xs[j], g.ys[i] - g.ys[j]));
+      }
+      const mean = gaps.reduce((a, b) => a + b, 0) / n;
+      assert.ok(Math.max(...gaps) < 1.25 * mean, `n=${n}: the longest gap is ${Math.max(...gaps)} against a mean of ${mean}`);
+    }
+  }
+  const g = geometryFor('heart', 64, 800, 600);
+  const left = Math.min(...g.xs);
+  const right = Math.max(...g.xs);
+  const lowest = Math.max(...g.ys);
+  const highest = Math.min(...g.ys);
+  const tip = g.ys.indexOf(lowest);
+  const width = right - left;
+  assert.ok(Math.abs(g.xs[tip] - g.cx) < 0.05 * width, 'the tip is on the axis, at the bottom');
+  // the two lobes rise on both sides of the dip in the middle
+  const lobes = Array.from(g.ys, (y, i) => [y, g.xs[i]]).filter(([y]) => y < highest + 0.1 * (lowest - highest));
+  assert.ok(lobes.length >= 2, 'several dots at the top');
+  assert.ok(lobes.every(([, x]) => Math.abs(x - g.cx) > 0.05 * width), 'the top is two lobes, not one peak');
+  assert.ok(lobes.some(([, x]) => x < g.cx) && lobes.some(([, x]) => x > g.cx), 'one lobe on each side');
+  assert.ok(Math.abs(g.cx - left - (right - g.cx)) < 1e-6, 'left and right are symmetric');
+});
+
+test('tree puts every node above its children', () => {
+  const n = 15;
+  const g = geometryFor('tree', n, 800, 600);
+  assert.equal(g.levels, 4);
+  assert.ok(Math.abs(g.xs[0] - 400) < 1e-9, 'the root is centred');
+  for (let i = 0; i < n; i++) {
+    for (const c of [2 * i + 1, 2 * i + 2]) {
+      if (c >= n) continue;
+      assert.ok(g.ys[c] > g.ys[i], `node ${c} is below ${i}`);
+      const side = c === 2 * i + 1 ? -1 : 1;
+      assert.ok((g.xs[c] - g.xs[i]) * side > 0, `node ${c} is on the ${side < 0 ? 'left' : 'right'} of ${i}`);
+    }
+    if (2 * i + 2 < n) {
+      assert.ok(Math.abs((g.xs[2 * i + 1] + g.xs[2 * i + 2]) / 2 - g.xs[i]) < 1e-9, `node ${i} is above the middle of its children`);
+    }
+  }
+  // the last level is one cell wide, every level above it twice as wide as the one below
+  assert.ok(Math.abs(g.xs[14] - g.xs[13] - g.cell) < 1e-9, 'the last level is one cell wide');
+  assert.ok(Math.abs(g.xs[1] - g.xs[0] + g.cell * 2) < 1e-9, 'the first level is four cells wide');
+  assert.ok(Math.abs((g.xs[7] + g.xs[14]) / 2 - g.xs[0]) < 1e-9, 'the last level is centred on the root');
+  // a dot may fill its level: the root is larger than a leaf
+  const sizes = mockContext();
+  tree.draw(sizes, g, scene(n, { done: new Uint8Array(n).fill(1) }));
+  const radii = sizes.calls.filter((c) => c.op === 'arc').map((c) => c.args[2]);
+  assert.ok(radii[0] > radii[14] && radii[1] > radii[13], 'the upper levels have bigger dots');
+  assert.ok(radii[13] <= g.cell / 2 + 1e-9, 'leaves never touch');
+  const big = mockContext();
+  tree.draw(big, geometryFor('tree', n, 800, 600), scene(n, { k: 2, done: new Uint8Array(n).fill(1) }));
+  const widest = big.calls.filter((c) => c.op === 'arc').map((c) => c.args[2]);
+  assert.ok(widest[0] <= (g.ys[1] - g.ys[0]) / 2 + 1e-9, 'and never grow into the next level');
+  assert.ok(geometryFor('tree', 16, 800, 600).levels === 5);
+  assert.ok(geometryFor('tree', 1, 800, 600).levels === 1);
+});
+
+test('hex packs regular hexagons in shifted rows', () => {
+  for (const n of [1, 2, 7, 64, 300]) {
+    const g = geometryFor('hex', n, 800, 600);
+    const ctx = mockContext();
+    hex.draw(ctx, g, scene(n, { done: new Uint8Array(n).fill(1) }));
+    const cells = [];
+    for (const c of ctx.calls) {
+      if (c.op !== 'moveTo' && c.op !== 'lineTo') continue;
+      if (!cells.length || c.op === 'moveTo') cells.push([]);
+      cells[cells.length - 1].push(c.args);
+    }
+    assert.equal(cells.length, n);
+    for (const pts of cells) {
+      assert.equal(pts.length, 6, 'six corners');
+      const cx = pts.reduce((a, q) => a + q[0], 0) / 6;
+      const cy = pts.reduce((a, q) => a + q[1], 0) / 6;
+      for (const q of pts) assert.ok(Math.abs(Math.hypot(q[0] - cx, q[1] - cy) - g.R * 0.94) < 1e-6, 'same distance from the centre');
+      for (let k = 0; k < 6; k++) {
+        const a = pts[k];
+        const b = pts[(k + 1) % 6];
+        assert.ok(Math.abs(Math.hypot(a[0] - b[0], a[1] - b[1]) - g.R * 0.94) < 1e-6, 'equal sides');
+      }
+    }
+    // neighbours are at least one cell apart, so the hexagons never overlap
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const d = Math.hypot(cells[i][0][0] - cells[j][0][0], cells[i][0][1] - cells[j][0][1]);
+        assert.ok(d >= g.dx * 0.94 - 1e-6, `n=${n}: cells ${i} and ${j} are ${d} apart`);
+      }
+    }
+  }
+  const g = geometryFor('hex', 64, 800, 600);
+  assert.equal(g.cols * g.rows >= 64, true);
+  assert.ok(g.cols * g.rows < 64 + g.cols, 'no empty row');
+});
+
+const { bars, tiles, pyramid, diagonal, spectrum, rose, tree, hex } = SHAPE_BY_ID;

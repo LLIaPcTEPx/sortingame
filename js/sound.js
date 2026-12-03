@@ -8,6 +8,9 @@
  *   glass  – FM bell with an inharmonic partial
  *   retro  – square wave "chiptune"
  *
+ * A sort that reaches the end is rewarded with a short jingle (`complete`):
+ * a rising C-major figure on a soft bell, and a chord when everything is done.
+ *
  * The module only needs an AudioContext-like object, so it can be tested
  * with a small mock.
  *
@@ -151,6 +154,39 @@ const VOICE_DEFS = {
 };
 
 /* ------------------------------------------------------------------ */
+/* the jingle of a finished sort                                       */
+/* ------------------------------------------------------------------ */
+
+/** Rising figure (G4 C5 E5 G5) and the chord it resolves to (C5 E5 G5 C6). */
+const FINISH_NOTES = [392.0, 523.25, 659.25, 783.99];
+const FINISH_CHORD = [523.25, 659.25, 783.99, 1046.5];
+const FINISH_GAP = 0.09;
+
+/** A soft bell: a sine with a quiet octave and a short-lived upper partial. */
+const CHIME = {
+  level: 0.6,
+  dur: 0.9,
+  attack: 0.006,
+  build(ctx, out, f, t) {
+    const dur = this.dur + 0.03;
+    const main = startOsc(ctx, 'sine', f, t, dur);
+    const over = startOsc(ctx, 'sine', f * 2, t, dur);
+    const bell = startOsc(ctx, 'sine', f * 4, t, dur);
+    const og = ctx.createGain();
+    og.gain.value = 0.2;
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0.1, t);
+    bg.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.35);
+    main.connect(out);
+    over.connect(og);
+    og.connect(out);
+    bell.connect(bg);
+    bg.connect(out);
+    return main;
+  },
+};
+
+/* ------------------------------------------------------------------ */
 /* mixer                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -271,16 +307,50 @@ export class Sound {
     }
   }
 
-  /** Play one note. `level` is 0..1, `delay` in seconds. */
+  /**
+   * The sound of a sort that reached the end.
+   *
+   * One sort plays the whole figure and the chord. In a battle every racer
+   * plays the next note of the figure as it finishes, and the last one also
+   * gets the chord — so the order of finishing can be heard.
+   *
+   * @param {number} place 0-based order of finishing (0 = first)
+   * @param {number} count how many sorts are running
+   * @param {boolean} allDone whether this was the last one
+   * @returns {boolean} whether anything was played
+   */
+  complete(place = 0, count = 1, allDone = true) {
+    if (!this.enabled || this.ctx.state !== 'running') return false;
+    const solo = count <= 1;
+    if (solo) {
+      FINISH_NOTES.forEach((f, i) => this.tone(CHIME, f, 0.8, i * FINISH_GAP, true));
+    } else {
+      this.tone(CHIME, FINISH_NOTES[place % FINISH_NOTES.length], 0.9, 0, true);
+    }
+    if (allDone) {
+      const at = solo ? FINISH_NOTES.length * FINISH_GAP : 0.12;
+      FINISH_CHORD.forEach((f) => this.tone(CHIME, f, 0.5, at, true));
+    }
+    return true;
+  }
+
+  /** Play one note with the selected voice. `level` is 0..1, `delay` in seconds. */
   note(freq, level, delay = 0) {
-    if (this.active >= this.maxVoices) {
+    this.tone(VOICE_DEFS[this.voiceId] || VOICE_DEFS.pure, freq, level, delay);
+  }
+
+  /**
+   * Play one note with the given voice definition.
+   * @param {boolean} [force] play even when every voice is busy (the jingle does)
+   */
+  tone(def, freq, level, delay = 0, force = false) {
+    if (!force && this.active >= this.maxVoices) {
       this.dropped++;
       return;
     }
     const ctx = this.ctx;
-    const def = VOICE_DEFS[this.voiceId] || VOICE_DEFS.pure;
     const t = ctx.currentTime + delay;
-    const dur = def.dur + delay;
+    const dur = def.dur;
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, t);
     env.gain.exponentialRampToValueAtTime(Math.max(0.0002, level * def.level), t + def.attack);

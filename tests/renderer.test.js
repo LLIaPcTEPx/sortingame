@@ -194,6 +194,7 @@ test('the bloom is drawn on a smaller canvas and added on top', () => {
   }
 
   // the result is added on top of the scene, stretched over the whole canvas
+  assert.equal(ops(ctx, 'setTransform').length, 0, 'the transform of the caller is kept, so the glow stays on the scene');
   assert.equal(blits.length, 1);
   assert.equal(ops(ctx, 'drawImage')[0].args[0], big);
   assert.deepEqual(ops(ctx, 'drawImage')[0].args.slice(1), [0, 0, 800, 600]);

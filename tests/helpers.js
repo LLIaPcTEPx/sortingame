@@ -148,6 +148,8 @@ export function mockAudioContext({ state = 'running', panner = true, compressor 
       outputs: [],
       started: false,
       stopped: false,
+      startAt: 0,
+      stopAt: 0,
       disconnected: false,
       connect(target) {
         node.outputs.push(target);
@@ -155,11 +157,13 @@ export function mockAudioContext({ state = 'running', panner = true, compressor 
       disconnect() {
         node.disconnected = true;
       },
-      start() {
+      start(at = 0) {
         node.started = true;
+        node.startAt = at;
       },
-      stop() {
+      stop(at = 0) {
         node.stopped = true;
+        node.stopAt = at;
       },
     };
     nodes.push(node);

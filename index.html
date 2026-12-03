@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>sortingame — визуализатор сортировок со звуком</title>
-  <meta name="description" content="Визуализатор алгоритмов сортировки со звуком: 38 алгоритмов, 7 форм, 4 голоса, 10 градиентов и свой градиент. Всё бесплатно и без подписки.">
+  <title>sortingame — sorting algorithms you can hear</title>
+  <meta name="description" content="Sorting algorithms you can hear: 38 algorithms, 15 shapes, 4 voices, 10 gradients and a custom gradient. Everything is free, no subscription.">
   <meta name="theme-color" content="#090c15">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0d16'/%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' x2='1'%3E%3Cstop offset='0' stop-color='%237c5cff'/%3E%3Cstop offset='1' stop-color='%2322d3ee'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M7 24V16M13 24V9M19 24v-6M25 24V12' stroke='url(%23g)' stroke-width='3' stroke-linecap='round' fill='none'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/style.css">
@@ -12,38 +12,38 @@
 <body>
   <header class="top">
     <a class="brand" href="./" aria-label="sortingame">sorting<span>ame</span></a>
-    <p class="tagline" data-i18n="tagline">Сортировки, которые можно услышать. Всё бесплатно и без подписки.</p>
+    <p class="tagline" data-i18n="tagline">Sorting algorithms you can hear. Everything is free, no subscription.</p>
     <div class="top-actions">
       <button id="btn-sound" class="pill sound" type="button" aria-pressed="false">
-        <span class="ico" id="sound-ico"></span><span id="sound-label">Включить звук</span>
+        <span class="ico" id="sound-ico"></span><span id="sound-label">Tap for sound</span>
       </button>
       <button id="btn-share" class="pill" type="button">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        <span data-i18n="share">Поделиться</span>
+        <span data-i18n="share">Share link</span>
       </button>
-      <button id="btn-lang" class="pill lang" type="button" data-i18n="langButton" data-i18n-title="langTitle">EN</button>
+      <button id="btn-lang" class="pill lang" type="button" data-i18n="langButton" data-i18n-title="langTitle">RU</button>
     </div>
   </header>
 
   <p id="module-hint" class="module-hint" hidden>
-    Сайт собран из модулей JavaScript, поэтому его нужно открывать через локальный сервер:
-    выполните «npm start» и зайдите на http://localhost:8080
+    The site is built from JavaScript modules, so it has to be opened through a local server:
+    run “npm start” and go to http://localhost:8080
   </p>
 
   <main class="layout">
     <aside class="panel algos" id="panel-algos">
-      <h2 data-i18n="algos">Алгоритмы</h2>
+      <h2 data-i18n="algos">Algorithms</h2>
       <div id="alg-groups"></div>
     </aside>
 
     <section class="stage" id="stage">
       <div class="stage-head" id="stage-head">
         <div class="stage-title">
-          <h1 id="alg-title">Быстрая</h1>
+          <h1 id="alg-title">Quick</h1>
           <p id="alg-desc"></p>
         </div>
         <div class="alg-meta">
-          <span class="badge own" id="alg-own" hidden data-i18n="ownBadge">авторский</span>
+          <span class="badge own" id="alg-own" hidden data-i18n="ownBadge">original</span>
           <span class="badge" id="alg-complexity">n log n</span>
         </div>
       </div>
@@ -52,89 +52,89 @@
 
       <div class="transport">
         <div class="t-buttons">
-          <button id="btn-restart" class="icon-btn" type="button" data-i18n-title="restart" aria-label="Заново">
+          <button id="btn-restart" class="icon-btn" type="button" data-i18n-title="restart" aria-label="Restart">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2.6v14H6zM20 5.5v13L10 12z" fill="currentColor"/></svg>
           </button>
-          <button id="btn-play" class="icon-btn primary" type="button" data-i18n-title="play" aria-label="Пуск">
+          <button id="btn-play" class="icon-btn primary" type="button" data-i18n-title="play" aria-label="Play">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
           </button>
-          <button id="btn-step" class="icon-btn" type="button" data-i18n-title="step" aria-label="Один шаг">
+          <button id="btn-step" class="icon-btn" type="button" data-i18n-title="step" aria-label="Single step">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5H18v14h-2.6zM4 5.5v13L14 12z" fill="currentColor"/></svg>
           </button>
-          <button id="btn-shuffle" class="icon-btn" type="button" data-i18n-title="shuffle" aria-label="Перемешать">
+          <button id="btn-shuffle" class="icon-btn" type="button" data-i18n-title="shuffle" aria-label="Shuffle">
             <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c4.5 0 6 10 10.5 10H21M3 17h3.5c1.6 0 2.8-1.3 3.8-3M21 7h-4c-1.6 0-2.8 1.3-3.8 3M18.5 4.5 21 7l-2.5 2.5M18.5 14.5 21 17l-2.5 2.5"/></svg>
           </button>
         </div>
         <label class="slider speed">
-          <span class="slider-name" data-i18n="speed">Скорость</span>
+          <span class="slider-name" data-i18n="speed">Speed</span>
           <input id="speed" type="range" min="0" max="100" step="1" value="40">
-          <output id="speed-out">100 оп/с</output>
+          <output id="speed-out">100 ops/s</output>
         </label>
       </div>
 
       <div class="stats" id="stats">
-        <div class="stat"><span class="stat-v" id="st-comparisons">0</span><span class="stat-k" data-i18n="comparisons">Сравнений</span></div>
-        <div class="stat"><span class="stat-v" id="st-swaps">0</span><span class="stat-k" data-i18n="swaps">Обменов</span></div>
-        <div class="stat"><span class="stat-v" id="st-writes">0</span><span class="stat-k" data-i18n="writes">Записей</span></div>
-        <div class="stat"><span class="stat-v" id="st-reads">0</span><span class="stat-k" data-i18n="reads">Чтений</span></div>
-        <div class="stat"><span class="stat-v" id="st-ops">0</span><span class="stat-k" data-i18n="ops">Операций</span></div>
-        <div class="stat"><span class="stat-v" id="st-time">0.0 s</span><span class="stat-k" data-i18n="time">Время</span></div>
+        <div class="stat"><span class="stat-v" id="st-comparisons">0</span><span class="stat-k" data-i18n="comparisons">Comparisons</span></div>
+        <div class="stat"><span class="stat-v" id="st-swaps">0</span><span class="stat-k" data-i18n="swaps">Swaps</span></div>
+        <div class="stat"><span class="stat-v" id="st-writes">0</span><span class="stat-k" data-i18n="writes">Writes</span></div>
+        <div class="stat"><span class="stat-v" id="st-reads">0</span><span class="stat-k" data-i18n="reads">Reads</span></div>
+        <div class="stat"><span class="stat-v" id="st-ops">0</span><span class="stat-k" data-i18n="ops">Operations</span></div>
+        <div class="stat"><span class="stat-v" id="st-time">0.0 s</span><span class="stat-k" data-i18n="time">Time</span></div>
       </div>
       <p class="hint warn" id="cap-hint" hidden></p>
     </section>
 
     <aside class="panel custom" id="panel-custom">
       <div class="tabs" role="tablist">
-        <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="look" data-i18n="tab_look">Вид</button>
-        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="data" data-i18n="tab_data">Данные</button>
-        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="sound" data-i18n="tab_sound">Звук</button>
-        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="video" data-i18n="tab_video">Видео</button>
+        <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="look" data-i18n="tab_look">Look</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="data" data-i18n="tab_data">Data</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="sound" data-i18n="tab_sound">Sound</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="video" data-i18n="tab_video">Video</button>
       </div>
 
       <section class="tab" id="tab-look" role="tabpanel">
-        <h3 data-i18n="shape">Форма</h3>
+        <h3 data-i18n="shape">Shape</h3>
         <div class="shape-grid" id="shapes"></div>
 
-        <h3 data-i18n="gradient">Градиент</h3>
+        <h3 data-i18n="gradient">Gradient</h3>
         <div class="grad-grid" id="gradients"></div>
         <div class="custom-grad" id="custom-grad" hidden>
           <div class="grad-preview" id="grad-preview"></div>
           <div class="stops" id="stops"></div>
           <div class="row">
-            <button id="btn-add-stop" class="btn small" type="button" data-i18n="addStop">Добавить цвет</button>
-            <button id="btn-reverse" class="btn small" type="button" aria-pressed="false" data-i18n="reverse">Развернуть</button>
-            <button id="btn-random" class="btn small" type="button" data-i18n="random">Случайный</button>
+            <button id="btn-add-stop" class="btn small" type="button" data-i18n="addStop">Add colour</button>
+            <button id="btn-reverse" class="btn small" type="button" aria-pressed="false" data-i18n="reverse">Reverse</button>
+            <button id="btn-random" class="btn small" type="button" data-i18n="random">Random</button>
           </div>
           <p class="hint" data-i18n="customHint"></p>
         </div>
 
-        <h3 data-i18n="background">Фон</h3>
+        <h3 data-i18n="background">Background</h3>
         <div class="bg-grid" id="backgrounds"></div>
 
         <label class="slider">
-          <span class="slider-name" data-i18n="glow">Свечение</span>
+          <span class="slider-name" data-i18n="glow">Glow</span>
           <input id="glow" type="range" min="0" max="100" step="1" value="45">
           <output id="glow-out">45%</output>
         </label>
         <label class="slider">
-          <span class="slider-name" data-i18n="size">Размер</span>
+          <span class="slider-name" data-i18n="size">Size</span>
           <input id="size" type="range" min="20" max="200" step="5" value="100">
           <output id="size-out">100%</output>
         </label>
         <label class="slider">
-          <span class="slider-name" data-i18n="spin">Вращение</span>
+          <span class="slider-name" data-i18n="spin">Spin</span>
           <input id="spin" type="range" min="0" max="100" step="1" value="0">
           <output id="spin-out">0%</output>
         </label>
         <p class="hint" data-i18n="spinHint"></p>
         <label class="check">
           <input id="labels" type="checkbox">
-          <span data-i18n="labels">Подписи на холсте</span>
+          <span data-i18n="labels">Labels on canvas</span>
         </label>
       </section>
 
       <section class="tab" id="tab-data" role="tabpanel" hidden>
-        <h3 data-i18n="count">Элементов</h3>
+        <h3 data-i18n="count">Elements</h3>
         <label class="slider">
           <span class="slider-name">n</span>
           <input id="count" type="range" min="0" max="1000" step="1" value="333">
@@ -142,37 +142,37 @@
         </label>
         <div class="chips" id="quick-counts"></div>
 
-        <h3 data-i18n="order">Начальный порядок</h3>
+        <h3 data-i18n="order">Start order</h3>
         <div class="chips" id="orders"></div>
 
-        <h3 data-i18n="battle">Битва алгоритмов</h3>
+        <h3 data-i18n="battle">Algorithm battle</h3>
         <p class="hint" data-i18n="battleHint"></p>
         <label class="check">
           <input id="battle" type="checkbox">
-          <span data-i18n="battle">Битва алгоритмов</span>
+          <span data-i18n="battle">Algorithm battle</span>
         </label>
-        <button id="btn-add-rival" class="btn small" type="button" data-i18n="addRival">Добавить соперника</button>
+        <button id="btn-add-rival" class="btn small" type="button" data-i18n="addRival">Add rival</button>
 
-        <h3 data-i18n="photo">Фото-пазл</h3>
+        <h3 data-i18n="photo">Photo puzzle</h3>
         <p class="hint" data-i18n="photoHint"></p>
         <div class="row">
           <label class="btn small">
             <input id="photo-input" type="file" accept="image/*" hidden>
-            <span data-i18n="photoLoad">Загрузить фото</span>
+            <span data-i18n="photoLoad">Upload photo</span>
           </label>
-          <button id="btn-photo-clear" class="btn small" type="button" hidden data-i18n="photoClear">Убрать фото</button>
+          <button id="btn-photo-clear" class="btn small" type="button" hidden data-i18n="photoClear">Remove photo</button>
         </div>
       </section>
 
       <section class="tab" id="tab-sound" role="tabpanel" hidden>
         <label class="check">
           <input id="sound-toggle" type="checkbox">
-          <span data-i18n="soundToggle">Звук</span>
+          <span data-i18n="soundToggle">Sound</span>
         </label>
-        <h3 data-i18n="voice">Голос</h3>
+        <h3 data-i18n="voice">Voice</h3>
         <div class="chips" id="voices"></div>
         <label class="slider">
-          <span class="slider-name" data-i18n="volume">Громкость</span>
+          <span class="slider-name" data-i18n="volume">Volume</span>
           <input id="volume" type="range" min="0" max="100" step="1" value="70">
           <output id="volume-out">70%</output>
         </label>
@@ -180,12 +180,12 @@
       </section>
 
       <section class="tab" id="tab-video" role="tabpanel" hidden>
-        <h3 data-i18n="videoTitle">Запись видео</h3>
+        <h3 data-i18n="videoTitle">Record video</h3>
         <p class="hint" data-i18n="videoHint"></p>
-        <h3 data-i18n="duration">Длительность</h3>
+        <h3 data-i18n="duration">Duration</h3>
         <div class="chips" id="durations"></div>
         <div class="row">
-          <button id="btn-record" class="btn primary" type="button" data-i18n="record">Записать</button>
+          <button id="btn-record" class="btn primary" type="button" data-i18n="record">Record</button>
         </div>
         <p class="hint" id="video-status"></p>
         <video id="video-preview" controls playsinline hidden></video>
@@ -195,8 +195,8 @@
   </main>
 
   <footer class="foot">
-    <p data-i18n="footer">sortingame — все алгоритмы, формы, звуки и градиенты открыты и бесплатны.</p>
-    <p class="keys" data-i18n="shortcuts">Пробел — пуск/пауза · R — заново · S — перемешать · → — шаг · M — звук</p>
+    <p data-i18n="footer">sortingame — every algorithm, shape, sound and gradient is unlocked and free.</p>
+    <p class="keys" data-i18n="shortcuts">Space — play/pause · R — restart · S — shuffle · → — step · M — sound</p>
   </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

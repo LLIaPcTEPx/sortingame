@@ -229,11 +229,13 @@ function bloom(ctx, w, h, dpr, draw, glow, bg, createCanvas) {
   }
   for (let i = chain.length - 1; i >= 1; i--) copyCanvas(chain[i - 1], chain[i]);
 
+  // Added in CSS pixels under the transform of the caller, so that the glow
+  // lands on the scene when the scene is drawn somewhere else than the origin
+  // (the video frame puts every racer in its own box).
   ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = bg.light ? 'source-over' : 'lighter';
   ctx.globalAlpha = bg.light ? 0.2 + 0.5 * glow : 0.3 + 0.6 * glow;
-  ctx.drawImage(first, 0, 0, pw, ph);
+  ctx.drawImage(first, 0, 0, w, h);
   ctx.restore();
 }
 

@@ -42,7 +42,7 @@ import {
   isSoftwareRenderer,
   CPU_CANVAS,
 } from './renderer.js';
-import { makeT, detectLang, orderName, localName } from './i18n.js';
+import { makeT, initialLang, orderName, localName } from './i18n.js';
 import { LIMITS, DURATIONS, toQuery, loadState, saveState } from './state.js';
 import { VideoRecorder, VIDEO_WIDTH, VIDEO_HEIGHT, shouldStopRecording } from './video.js';
 
@@ -112,6 +112,32 @@ function dots(list, r) {
   return list.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="currentColor"/>`).join('');
 }
 
+/** Icon of the rose: wedges around a centre, every one longer than the last. */
+function roseIcon() {
+  const parts = [];
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2 - Math.PI / 2;
+    const half = 0.31;
+    const r = 4.4 + k * 0.86;
+    const p = (ang, rad) => `${(12 + rad * Math.cos(ang)).toFixed(2)} ${(12 + rad * Math.sin(ang)).toFixed(2)}`;
+    parts.push(`<path d="M12 12L${p(a - half, r)}L${p(a + half, r)}Z" fill="currentColor"/>`);
+  }
+  return parts.join('');
+}
+
+/** Icon of the honeycomb: one hexagon above two. */
+function hexIcon() {
+  const cell = (cx, cy, r) => {
+    const pts = [];
+    for (let k = 0; k < 6; k++) {
+      const a = -Math.PI / 2 + (k * Math.PI) / 3;
+      pts.push(`${(cx + r * Math.cos(a)).toFixed(2)} ${(cy + r * Math.sin(a)).toFixed(2)}`);
+    }
+    return `<path d="M${pts.join('L')}Z" ${STROKE}/>`;
+  };
+  return cell(12, 7.4, 4.1) + cell(7.9, 14.9, 4.1) + cell(16.1, 14.9, 4.1);
+}
+
 const SHAPE_ICONS = {
   wheel: svg(
     `<circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 3v6.5M12 14.5V21M3 12h6.5M14.5 12H21M5.6 5.6l4.6 4.6M13.8 13.8l4.6 4.6M18.4 5.6l-4.6 4.6M10.2 13.8l-4.6 4.6" ${STROKE}/>`,
@@ -136,6 +162,32 @@ const SHAPE_ICONS = {
   tiles: svg(
     `<rect x="4" y="4" width="7" height="7" rx="1.6" ${STROKE}/><rect x="13" y="4" width="7" height="7" rx="1.6" ${STROKE}/><rect x="4" y="13" width="7" height="7" rx="1.6" ${STROKE}/><rect x="13" y="13" width="7" height="7" rx="1.6" ${STROKE}/>`,
   ),
+  pyramid: svg(dots([[12, 5], [8, 11.5], [16, 11.5], [4, 18], [12, 18], [20, 18]], 1.9)),
+  diagonal: svg(
+    dots(
+      [
+        [4.6, 19.4],
+        [8.3, 15.7],
+        [12, 12],
+        [15.7, 8.3],
+        [19.4, 4.6],
+      ],
+      1.8,
+    ),
+  ),
+  spectrum: svg(
+    '<path d="M5 8.5v2.5M5 13v2.5M10 4.5V9M10 15v4.5M15 7.5v3M15 13.5v3M20 9.5v1.5M20 13v1.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>',
+  ),
+  snail: svg(`<path d="M10.5 12h3V9h-6v6h9V6h-12v12h15" ${STROKE}/>`),
+  rose: svg(roseIcon()),
+  heart: svg(
+    `<path d="M12 20.5C7.2 16.6 4 13.5 4 9.6A4.4 4.4 0 0 1 12 7.3A4.4 4.4 0 0 1 20 9.6C20 13.5 16.8 16.6 12 20.5Z" ${STROKE}/>`,
+  ),
+  tree: svg(
+    dots([[12, 4.8], [7.4, 11.8], [16.6, 11.8], [4.8, 19], [9.8, 19], [14.2, 19], [19.2, 19]], 1.8) +
+      `<path d="M12 4.8L7.4 11.8M12 4.8l4.6 7M7.4 11.8 4.8 19M7.4 11.8l2.4 7.2M16.6 11.8l-2.4 7.2M16.6 11.8 19.2 19" fill="none" stroke="currentColor" stroke-width="1" opacity=".55"/>`,
+  ),
+  hex: svg(hexIcon()),
 };
 
 /* ------------------------------------------------------------------ */
@@ -143,7 +195,8 @@ const SHAPE_ICONS = {
 /* ------------------------------------------------------------------ */
 
 const S = loadState(safeStorage(), location.search);
-let lang = S.lang || detectLang(navigator.language);
+// English until the visitor picks another language (the RU/EN button or ?lang=ru)
+let lang = initialLang(S.lang);
 let t = makeT(lang);
 
 let playing = false;
@@ -183,6 +236,8 @@ const racers = [];
 const video = { active: false, url: null, timer: 0 };
 
 const SWEEP_MS = 900;
+/** Seconds a video keeps running after the last sort, so the final chord rings out. */
+const FINISH_TAIL = 1.3;
 const N_MIN = LIMITS.n[0];
 const N_MAX = LIMITS.n[1];
 const QUICK_COUNTS = [8, 16, 32, 64, 128, 256, 512, 1024];
@@ -662,11 +717,14 @@ function stepRun(r, count, budgetMs) {
 
 function finishRacer(r, now) {
   r.finishedAt = now;
+  const place = racers.filter((x) => x.finishedAt).length - 1;
   if (racers.length > 1 && !racers.some((x) => x.winner)) {
     r.winner = true;
     r.el.classList.add('won');
     r.win.hidden = false;
   }
+  // the jingle: in a battle every racer plays the next note as it finishes
+  if (soundRunning()) sound.complete(place, racers.length, place === racers.length - 1);
 }
 
 function advance(dt, now) {
@@ -958,20 +1016,84 @@ function clearPhoto() {
 /* video                                                               */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Where every racer goes in the 1080×1920 frame.
+ *
+ * A racer gets a box for the animation and a strip under it for its caption,
+ * so that no text is ever drawn over the sorting itself. The header (title,
+ * subtitle) and the footer (progress bar, brand) keep clear of the boxes too.
+ *
+ * @param {number} count how many racers are recorded
+ * @returns {{box: number[], cap: number[], cols: number, title: boolean, label: number, value: number}[]}
+ */
 function videoRegions(count) {
-  if (count === 1) return [[40, 430, 1000, 1000]];
+  if (count === 1) {
+    // one racer gets the whole width; round shapes simply centre themselves in the taller box
+    return [{ box: [40, 300, 1000, 1160], cap: [40, 1478, 1000, 156], cols: 3, title: false, label: 26, value: 38 }];
+  }
   if (count === 2) {
     return [
-      [40, 330, 1000, 740],
-      [40, 1140, 1000, 740],
+      { box: [40, 300, 1000, 600], cap: [40, 914, 1000, 106], cols: 6, title: true, label: 22, value: 26 },
+      { box: [40, 1052, 1000, 600], cap: [40, 1666, 1000, 106], cols: 6, title: true, label: 22, value: 26 },
     ];
   }
   return [
-    [40, 330, 490, 490],
-    [550, 330, 490, 490],
-    [40, 900, 490, 490],
-    [550, 900, 490, 490],
+    { box: [40, 300, 490, 490], cap: [40, 804, 490, 164], cols: 3, title: true, label: 22, value: 26 },
+    { box: [550, 300, 490, 490], cap: [550, 804, 490, 164], cols: 3, title: true, label: 22, value: 26 },
+    { box: [40, 1032, 490, 490], cap: [40, 1536, 490, 164], cols: 3, title: true, label: 22, value: 26 },
+    { box: [550, 1032, 490, 490], cap: [550, 1536, 490, 164], cols: 3, title: true, label: 22, value: 26 },
   ];
+}
+
+/** The numbers under a racer in the video: the ones on the page plus the complexity. */
+const VIDEO_STATS = ['comparisons', 'swaps', 'writes', 'ops', 'time', 'complexity'];
+
+function videoStat(run, key) {
+  switch (key) {
+    case 'comparisons':
+      return formatInt(run.comparisons);
+    case 'swaps':
+      return formatInt(run.swaps);
+    case 'writes':
+      return formatInt(run.writes);
+    case 'ops':
+      return formatInt(run.ops);
+    case 'time':
+      return formatTime(run.elapsed);
+    default:
+      return run.alg.complexity;
+  }
+}
+
+/** Name and numbers of one racer, in the strip under its box. */
+function drawVideoCaption(ctx, run, k, region, bg) {
+  const [x, y, w] = region.cap;
+  const { cols, label, value } = region;
+  const wide = cols === 6;
+  let top = y;
+  ctx.save();
+  ctx.fillStyle = bg.fg;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  if (region.title) {
+    ctx.globalAlpha = 0.95;
+    ctx.font = `700 ${wide ? 32 : 28}px ${FONT}`;
+    ctx.fillText(`${k + 1}. ${localName(run.alg, lang)}`, x, top, w);
+    top += wide ? 44 : 40;
+  }
+  const colW = w / cols;
+  const rowH = label + value + 14;
+  VIDEO_STATS.forEach((key, i) => {
+    const cx = x + (i % cols) * colW;
+    const cy = top + Math.floor(i / cols) * rowH;
+    ctx.globalAlpha = 0.6;
+    ctx.font = `500 ${label}px ${FONT}`;
+    ctx.fillText(t(key), cx, cy, colW - 6);
+    ctx.globalAlpha = 0.95;
+    ctx.font = `600 ${value}px ${MONO}`;
+    ctx.fillText(videoStat(run, key), cx, cy + label + 4, colW - 6);
+  });
+  ctx.restore();
 }
 
 /**
@@ -992,58 +1114,45 @@ function drawVideoFrame(v, elapsed) {
   const single = runs.length === 1;
   paintBackground(ctx, W, H, bg);
 
+  // header: the algorithm (or the battle) and the size of the array
   ctx.save();
   ctx.fillStyle = bg.fg;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.globalAlpha = 0.96;
   ctx.font = `800 84px ${FONT}`;
-  ctx.fillText(single ? localName(runs[0].alg, lang) : t('battle'), 60, 96);
+  ctx.fillText(single ? localName(runs[0].alg, lang) : t('battle'), 60, 96, W - 120);
   ctx.globalAlpha = 0.7;
   ctx.font = `600 38px ${FONT}`;
-  const sub = single ? runs[0].alg.complexity : runs.map((r) => localName(r.alg, lang)).join(' · ');
+  const sub = [single ? runs[0].alg.complexity : '', `${t('count')}: ${v.n}`].filter(Boolean).join('  ·  ');
   ctx.fillText(sub, 60, 212, W - 120);
   ctx.restore();
 
   const regions = videoRegions(runs.length);
+  const winner = v.order.length ? v.order[0] : -1;
   runs.forEach((run, k) => {
-    const [x, y, w, h] = regions[k];
+    const { box } = regions[k];
+    const [x, y, w, h] = box;
+    if (k === winner && !single) {
+      // the first racer to finish gets a frame around its box
+      ctx.save();
+      ctx.strokeStyle = bg.fg;
+      ctx.lineWidth = 4;
+      ctx.globalAlpha = 0.55;
+      ctx.strokeRect(x - 6, y - 6, w + 12, h + 12);
+      ctx.restore();
+    }
     ctx.save();
     ctx.translate(x, y);
-    drawScene(
-      ctx,
-      w,
-      h,
-      {
-        ...sceneFor(run, v.hiMasks[k], css, false),
-        labels: {
-          title: single ? '' : localName(run.alg, lang),
-          subtitle: single ? '' : run.alg.complexity,
-          lines: statLines(run),
-        },
-      },
-      { background: false, createCanvas: createVideoCanvas },
-    );
-    ctx.restore();
-  });
-
-  if (!single) {
-    ctx.save();
-    ctx.fillStyle = bg.fg;
-    ctx.textBaseline = 'top';
-    ctx.font = `600 34px ${MONO}`;
-    ctx.globalAlpha = 0.85;
-    runs.forEach((run, k) => {
-      const y = 1470 + k * 62;
-      ctx.fillText(`${k + 1}. ${localName(run.alg, lang)}`, 60, y, W - 120);
-      ctx.globalAlpha = 0.65;
-      ctx.fillText(`${t('ops')}: ${formatInt(run.ops)}   ${t('time')}: ${formatTime(run.elapsed)}`, 60, y + 36, W - 120);
-      ctx.globalAlpha = 0.85;
+    drawScene(ctx, w, h, sceneFor(run, v.hiMasks[k], css, false), {
+      background: false,
+      createCanvas: createVideoCanvas,
     });
     ctx.restore();
-  }
+    drawVideoCaption(ctx, run, k, regions[k], bg);
+  });
 
-  // progress bar and brand
+  // footer: progress bar and brand
   ctx.save();
   const barW = W - 120;
   const progress = v.seconds > 0 ? clamp(elapsed / v.seconds, 0, 1) : 1;
@@ -1080,6 +1189,8 @@ function startRecording() {
   let total = 0;
   for (const run of runs) total = Math.max(total, countOps(run.alg.fn, values, 3_000_000).ops);
   const seconds = S.videoDur || clamp(total / 120, 6, 60);
+  // the sort ends a little early, so that the final chord has time to ring out
+  const sortSeconds = Math.max(1, seconds - FINISH_TAIL);
   if (photoSource) buildPhoto(n, true);
 
   Object.assign(video, {
@@ -1092,8 +1203,8 @@ function startRecording() {
     n,
     css: makeColors(stops(), n, S.gradient === CUSTOM_ID && S.custom.reverse, photo),
     bg: getBackground(S.bg),
-    // operations per second, so the sort fills the requested time
-    rate: total / seconds,
+    // operations per second, so the sort fills the requested time but for the tail
+    rate: total / sortSeconds,
     untilDone: !S.videoDur,
     acc: 0,
     last: nowMs(),
@@ -1103,6 +1214,10 @@ function startRecording() {
     frames: 0,
     statusAt: 0,
     hiMasks: runs.map(() => new Uint8Array(n)),
+    /** Racers in the order they finished; the first one is the winner. */
+    order: [],
+    /** Video time at which the last sort finished. */
+    doneAt: 0,
   });
   const audioStream = soundRunning() ? sound.stream : null;
   video.rec = new VideoRecorder(canvas, { audioStream });
@@ -1142,7 +1257,12 @@ function recordFrame(now) {
         if (audible) sound.event(run.hiType, run.values, evI(run.lastEvent), evJ(run.lastEvent));
       }
       run.elapsed = elapsed;
-      if (!run.finished) allDone = false;
+      if (run.finished) {
+        v.order.push(k);
+        if (audible) sound.complete(v.order.length - 1, v.runs.length, v.order.length === v.runs.length);
+      } else {
+        allDone = false;
+      }
     }
     mask.fill(0);
     for (const i of run.hi) if (i < mask.length) mask[i] = 1;
@@ -1152,7 +1272,10 @@ function recordFrame(now) {
     v.statusAt = now;
     $('#video-status').textContent = `${t('recording')} ${elapsed.toFixed(1)} / ${v.seconds.toFixed(1)} s`;
   }
-  if (shouldStopRecording({ frames: v.frames, elapsed, seconds: v.seconds, allDone, untilDone: v.untilDone })) {
+  if (allDone && !v.doneAt) v.doneAt = elapsed;
+  // "until the sort is done" also waits for the jingle to finish
+  const tailDone = allDone && elapsed - v.doneAt >= FINISH_TAIL;
+  if (shouldStopRecording({ frames: v.frames, elapsed, seconds: v.seconds, allDone: tailDone, untilDone: v.untilDone })) {
     finishRecording();
   }
 }

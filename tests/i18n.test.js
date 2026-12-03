@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { LANGS, STRINGS, detectLang, makeT, orderName, localName } from '../js/i18n.js';
+import { LANGS, STRINGS, DEFAULT_LANG, initialLang, makeT, orderName, localName } from '../js/i18n.js';
 import { ORDERS, CATEGORIES } from '../js/algorithms.js';
 
 test('both languages define exactly the same keys', () => {
@@ -37,13 +37,16 @@ test('placeholders are the same in both languages', () => {
   assert.equal(placeholders(STRINGS.ru.photoSquare), 'n');
 });
 
-test('detectLang picks Russian for the languages that use it', () => {
-  for (const tag of ['ru', 'ru-RU', 'RU', 'uk-UA', 'be', 'kk-KZ', 'ky', 'mn-MN', 'ru-BY']) {
-    assert.equal(detectLang(tag), 'ru', tag);
-  }
-  for (const tag of ['en', 'en-US', 'en-GB', 'de', 'fr-FR', 'zh', 'tr', 'russian', '', null, undefined, 42]) {
-    assert.equal(detectLang(tag), 'en', String(tag));
-  }
+test('the interface starts in English until another language is chosen', () => {
+  assert.equal(DEFAULT_LANG, 'en');
+  assert.equal(initialLang(null), 'en', 'nothing stored yet');
+  assert.equal(initialLang(undefined), 'en');
+  assert.equal(initialLang(''), 'en');
+  assert.equal(initialLang('ru'), 'ru', 'the stored choice wins');
+  assert.equal(initialLang('en'), 'en');
+  assert.equal(initialLang('de'), 'en', 'a language we do not have falls back to English');
+  assert.equal(initialLang(42), 'en');
+  for (const lang of LANGS) assert.equal(initialLang(lang), lang);
 });
 
 test('makeT translates, substitutes and falls back', () => {

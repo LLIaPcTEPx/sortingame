@@ -32,7 +32,7 @@ test('serves the page, the module and the stylesheet', async () => {
   assert.equal(html.headers.get('content-type'), 'text/html; charset=utf-8');
   assert.equal(html.headers.get('cache-control'), 'no-cache');
   const body = await html.text();
-  assert.match(body, /<html[^>]+lang="ru"/);
+  assert.match(body, /<html[^>]+lang="en"/);
   assert.match(body, /js\/app\.js/);
 
   const js = await fetch(`${base}/js/app.js`);

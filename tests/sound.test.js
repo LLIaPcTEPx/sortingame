@@ -85,6 +85,103 @@ test('every voice handles every event type', () => {
   }
 });
 
+test('a finished sort plays a rising figure and a chord', () => {
+  const ctx = mockAudioContext();
+  const snd = new Sound(ctx);
+  assert.equal(snd.complete(0, 1, true), true);
+  assert.equal(snd.notes, 8, 'four notes of the figure and a chord of four');
+  // the main oscillator of a note is the one that gets `onended`
+  const mains = ctx.nodes.filter((n) => n.kind === 'osc' && typeof n.onended === 'function');
+  assert.equal(mains.length, 8);
+  const figure = mains.slice(0, 4);
+  assert.deepEqual(
+    figure.map((o) => o.frequency.value),
+    [392, 523.25, 659.25, 783.99],
+    'G4 C5 E5 G5',
+  );
+  for (let i = 1; i < figure.length; i++) assert.ok(figure[i].startAt > figure[i - 1].startAt, 'note by note');
+  const chord = mains.slice(4);
+  assert.deepEqual(
+    chord.map((o) => o.frequency.value),
+    [523.25, 659.25, 783.99, 1046.5],
+    'C major',
+  );
+  assert.ok(chord.every((o) => o.startAt === chord[0].startAt), 'the chord sounds together');
+  assert.ok(chord[0].startAt > figure[3].startAt, 'and follows the figure');
+  // C major: the notes are 4, 7 and 12 semitones above the root
+  const semis = chord.map((o) => Math.round(12 * Math.log2(o.frequency.value / chord[0].frequency.value)));
+  assert.deepEqual(semis, [0, 4, 7, 12]);
+  // every note fades over the same time, however late it starts
+  const envelopes = ctx.nodes.filter((n) => n.kind === 'gain' && n.gain.events.length === 3);
+  assert.equal(envelopes.length, 8);
+  const fades = envelopes.map((g) => g.gain.events[2][2] - g.gain.events[0][2]);
+  assert.ok(fades.every((f) => Math.abs(f - 0.9) < 1e-9), `fades: ${fades}`);
+  // a delayed note of an ordinary voice fades just like an immediate one
+  const one = new Sound(mockAudioContext());
+  one.note(440, 0.5, 0);
+  one.note(440, 0.5, 0.25);
+  const voice = one.ctx.nodes.filter((n) => n.kind === 'gain' && n.gain.events.length === 3);
+  assert.ok(Math.abs(voice[0].gain.events[2][2] - voice[1].gain.events[2][2] + 0.25) < 1e-9, 'same fade, a quarter of a second later');
+});
+
+test('in a battle every racer plays the next note, the last one gets the chord', () => {
+  const ctx = mockAudioContext();
+  const snd = new Sound(ctx);
+  assert.equal(snd.complete(0, 3, false), true);
+  assert.equal(snd.notes, 1);
+  assert.equal(snd.complete(1, 3, false), true);
+  assert.equal(snd.notes, 2);
+  assert.equal(snd.complete(2, 3, true), true);
+  assert.equal(snd.notes, 7, 'the third note and the chord');
+  const mains = ctx.nodes.filter((n) => n.kind === 'osc' && typeof n.onended === 'function');
+  assert.deepEqual(
+    mains.slice(0, 3).map((o) => o.frequency.value),
+    [392, 523.25, 659.25],
+    'the figure rises with the order of finishing',
+  );
+  assert.equal(snd.complete(4, 5, false), true);
+  const all = ctx.nodes.filter((n) => n.kind === 'osc' && typeof n.onended === 'function');
+  assert.equal(all[7].frequency.value, 392, 'the figure starts over after four racers');
+  // without the last racer there is no chord
+  const partial = new Sound(mockAudioContext());
+  partial.complete(0, 2, false);
+  assert.equal(partial.notes, 1);
+});
+
+test('the jingle is a soft bell of its own and stays quiet when it has to', () => {
+  const ctx = mockAudioContext();
+  const snd = new Sound(ctx);
+  snd.setVoice('retro');
+  snd.complete(0, 1, true);
+  const oscs = ctx.nodes.filter((n) => n.kind === 'osc');
+  assert.ok(oscs.every((o) => o.type === 'sine'), 'no square wave, whatever the selected voice');
+  assert.ok(oscs.every((o) => o.stopAt - o.startAt > 0.8), 'the notes ring');
+  assert.ok(oscs.every((o) => o.frequency.value >= 392 && o.frequency.value <= 1046.5 * 4), 'in the octave of the jingle');
+
+  const suspended = new Sound(mockAudioContext({ state: 'suspended' }));
+  assert.equal(suspended.complete(0, 1, true), false);
+  assert.equal(suspended.notes, 0);
+  const muted = new Sound(mockAudioContext());
+  muted.enabled = false;
+  assert.equal(muted.complete(0, 1, true), false);
+  assert.equal(muted.notes, 0);
+});
+
+test('the jingle sounds even when every voice is busy', () => {
+  const ctx = mockAudioContext();
+  const snd = new Sound(ctx, { maxVoices: 3 });
+  for (let k = 0; k < 10; k++) snd.note(440, 0.5);
+  assert.equal(snd.active, 3);
+  assert.equal(snd.dropped, 7);
+  // a sort that ends while the notes of the previous one are still ringing
+  assert.equal(snd.complete(0, 1, true), true);
+  assert.equal(snd.notes, 11, 'eight more notes on top of the three that sounded');
+  assert.equal(snd.active, 11, 'they are not dropped');
+  assert.equal(snd.dropped, 7);
+  assert.equal(snd.note(440, 0.5), undefined, 'ordinary notes still wait for a free voice');
+  assert.equal(snd.dropped, 8);
+});
+
 test('polyphony is limited and voices are released', () => {
   const ctx = mockAudioContext();
   const snd = new Sound(ctx, { maxVoices: 3 });

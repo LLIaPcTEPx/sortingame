@@ -14,7 +14,7 @@ const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
 
 test('the page shell loads the stylesheet and the application module', () => {
   assert.match(html, /<!doctype html>/i);
-  assert.match(html, /<html[^>]+lang="ru"/);
+  assert.match(html, /<html[^>]+lang="en"/);
   assert.match(html, /<meta[^>]+name="viewport"[^>]+width=device-width/);
   assert.match(html, /<title>[^<]+<\/title>/);
   assert.match(html, /<link[^>]+rel="stylesheet"[^>]+href="css\/style\.css"/);
@@ -22,6 +22,19 @@ test('the page shell loads the stylesheet and the application module', () => {
   // module scripts do not run from file://, so the page says so
   assert.match(html, /location\.protocol\s*===\s*'file:'/);
   assert.match(html, /id="module-hint"[^>]*hidden/);
+});
+
+test('the page is in English by default', () => {
+  // the markup is what a visitor (and a search engine) sees before the script runs
+  assert.equal(html.match(/<title>([^<]+)<\/title>/)[1], STRINGS.en.title);
+  assert.doesNotMatch(html, /[А-Яа-яЁё]/, 'no Russian left in the markup');
+  // the script starts in English too and keeps a language the visitor chose
+  assert.match(app, /let lang = initialLang\(S\.lang\)/);
+  assert.doesNotMatch(app, /detectLang|navigator\.language/);
+  // the button offers the other language
+  assert.match(html, /id="btn-lang"[^>]*>RU</);
+  assert.equal(STRINGS.en.langButton, 'RU');
+  assert.equal(STRINGS.ru.langButton, 'EN');
 });
 
 test('ids are unique and every element the script looks up exists', () => {

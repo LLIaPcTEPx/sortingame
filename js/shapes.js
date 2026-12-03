@@ -1,5 +1,5 @@
 /**
- * The seven shapes. Every shape knows how to lay out `n` elements inside a
+ * The shapes. Every shape knows how to lay out `n` elements inside a
  * `w × h` box (`geometry`, in CSS pixels, cached) and how to paint the current
  * array (`draw`). Position always comes from the index, the value is encoded
  * by length, radius or colour, depending on the shape.
@@ -29,6 +29,14 @@ export const SHAPES = [
   { id: 'ring', circular: true, name: { ru: 'Кольцо', en: 'Ring' } },
   { id: 'sunburst', circular: true, name: { ru: 'Солнце', en: 'Sunburst' } },
   { id: 'tiles', circular: false, name: { ru: 'Плитки', en: 'Tiles' } },
+  { id: 'pyramid', circular: false, name: { ru: 'Пирамида', en: 'Pyramid' } },
+  { id: 'diagonal', circular: false, name: { ru: 'Диагональ', en: 'Diagonal' } },
+  { id: 'spectrum', circular: false, name: { ru: 'Спектр', en: 'Spectrum' } },
+  { id: 'snail', circular: true, name: { ru: 'Улитка', en: 'Snail' } },
+  { id: 'rose', circular: true, name: { ru: 'Роза', en: 'Rose' } },
+  { id: 'heart', circular: true, name: { ru: 'Сердце', en: 'Heart' } },
+  { id: 'tree', circular: false, name: { ru: 'Дерево', en: 'Tree' } },
+  { id: 'hex', circular: false, name: { ru: 'Соты', en: 'Honeycomb' } },
 ];
 
 export const SHAPE_BY_ID = Object.fromEntries(SHAPES.map((s) => [s.id, s]));
@@ -69,6 +77,62 @@ function gridGeometry(n, w, h, square) {
     x0: (w - cell * cols) / 2,
     y0: (h - cell * rows) / 2,
   };
+}
+
+/**
+ * Dots along a closed curve given as dense samples `px`/`py` with the running
+ * length `len`: `n` points at equal steps, centred on the curve's bounding box.
+ * Returns the points in curve units and how far the farthest one is from the
+ * centre.
+ */
+function walkCurve(px, py, len, n) {
+  const M = px.length - 1;
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  for (let j = 0; j <= M; j++) {
+    if (px[j] < x0) x0 = px[j];
+    if (px[j] > x1) x1 = px[j];
+    if (py[j] < y0) y0 = py[j];
+    if (py[j] > y1) y1 = py[j];
+  }
+  const mx = (x0 + x1) / 2;
+  const my = (y0 + y1) / 2;
+  const total = len[M];
+  const xs = new Float64Array(n);
+  const ys = new Float64Array(n);
+  let j = 0;
+  for (let i = 0; i < n; i++) {
+    const target = ((i + 0.5) / n) * total;
+    while (j < M - 1 && len[j + 1] < target) j++;
+    const seg = len[j + 1] - len[j];
+    const f = seg > 0 ? clamp((target - len[j]) / seg, 0, 1) : 0;
+    xs[i] = px[j] + (px[j + 1] - px[j]) * f - mx;
+    ys[i] = py[j] + (py[j + 1] - py[j]) * f - my;
+  }
+  let far = 0;
+  for (let i = 0; i < n; i++) far = Math.max(far, Math.hypot(xs[i], ys[i]));
+  return { xs, ys, far, total };
+}
+
+/** A round dot for a shape that lays its dots out in advance. */
+function drawDots(ctx, g, s, kMax) {
+  const { n, cx, cy, xs, ys } = g;
+  const c = Math.cos(s.angle);
+  const sn = Math.sin(s.angle);
+  const kk = clamp(s.k, 0.3, kMax);
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - cx;
+    const dy = ys[i] - cy;
+    const hi = s.hiMask[i];
+    const base = g.dot * (0.72 + (0.5 * s.values[i]) / n) * kk;
+    ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
+    ctx.fillStyle = hi ? s.hiColor : s.css[s.values[i]];
+    ctx.beginPath();
+    ctx.arc(cx + dx * c - dy * sn, cy + dx * sn + dy * c, hi ? Math.max(base * 1.35, base + 1) : base, 0, TAU);
+    ctx.fill();
+  }
 }
 
 const defs = {
@@ -340,6 +404,301 @@ const defs = {
           ctx.closePath();
           ctx.fill();
         }
+      }
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  pyramid: {
+    geometry(n, w, h) {
+      const m = Math.max(2, Math.min(w, h) * 0.03);
+      // rows of 1, 2, 3 … dots
+      const rows = Math.ceil((Math.sqrt(8 * n + 1) - 1) / 2);
+      // the cell leaves room for the largest dot (Size 200 %, highlighted) on the outer rows
+      const cell = Math.max(0.5, Math.min((w - 2 * m - 2) / (rows + 0.3), (h - 2 * m - 2) / (0.9 * rows + 0.4)));
+      const rowH = cell * 0.9;
+      const top = h / 2 - ((rows - 1) * rowH) / 2;
+      const xs = new Float64Array(n);
+      const ys = new Float64Array(n);
+      let i = 0;
+      for (let j = 0; j < rows && i < n; j++) {
+        const count = Math.min(j + 1, n - i);
+        for (let q = 0; q < count; q++, i++) {
+          xs[i] = w / 2 + (q - (count - 1) / 2) * cell;
+          ys[i] = top + j * rowH;
+        }
+      }
+      return { n, rows, cell, xs, ys };
+    },
+    draw(ctx, g, s) {
+      const { n, cell, xs, ys } = g;
+      const kk = clamp(0.9 * s.k, 0.2, 1);
+      for (let i = 0; i < n; i++) {
+        const v = s.values[i];
+        const hi = s.hiMask[i];
+        const r = Math.max(0.6, cell * 0.5 * (0.45 + (0.55 * v) / n) * kk);
+        ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
+        ctx.fillStyle = hi ? s.hiColor : s.css[v];
+        ctx.beginPath();
+        ctx.arc(xs[i], ys[i], hi ? Math.max(r * 1.3, r + 1) : r, 0, TAU);
+        ctx.fill();
+      }
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  diagonal: {
+    geometry(n, w, h) {
+      const m = Math.min(w, h) * 0.045;
+      return { n, x0: m, base: h - m, slot: (w - 2 * m) / n, step: (h - 2 * m) / n };
+    },
+    draw(ctx, g, s) {
+      const { n, x0, base, slot, step } = g;
+      const r = Math.max(0.6, Math.min(slot, step) * 0.5 * clamp(0.9 * s.k, 0.2, 1));
+      for (let i = 0; i < n; i++) {
+        const v = s.values[i];
+        const hi = s.hiMask[i];
+        ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
+        ctx.fillStyle = hi ? s.hiColor : s.css[v];
+        ctx.beginPath();
+        ctx.arc(x0 + (i + 0.5) * slot, base - (v - 0.5) * step, hi ? Math.max(r * 1.3, r + 1) : r, 0, TAU);
+        ctx.fill();
+      }
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  spectrum: {
+    geometry(n, w, h) {
+      const m = Math.min(w, h) * 0.045;
+      const slot = (w - 2 * m) / n;
+      return { n, x0: m, mid: h / 2, slot, maxH: h - 2 * m };
+    },
+    draw(ctx, g, s) {
+      const { n, x0, mid, slot, maxH } = g;
+      const bw = Math.max(1, slot * clamp(0.84 * s.k, 0.15, 1));
+      const off = (slot - bw) / 2;
+      const r = Math.min(bw / 2, 7);
+      const round = r >= 1.5 && hasRoundRect(ctx);
+      for (let i = 0; i < n; i++) {
+        const v = s.values[i];
+        const hh = (maxH * v) / n;
+        const x = x0 + i * slot + off;
+        const hi = s.hiMask[i];
+        ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
+        ctx.fillStyle = hi ? s.hiColor : s.css[v];
+        if (round) {
+          ctx.beginPath();
+          ctx.roundRect(x, mid - hh / 2, bw, hh, r);
+          ctx.fill();
+        } else {
+          ctx.fillRect(x, mid - hh / 2, bw, hh);
+        }
+      }
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  snail: {
+    geometry(n, w, h) {
+      // grid units: right 1, up 1, left 2, down 2, right 3, up 3 …
+      const xs = new Float64Array(n);
+      const ys = new Float64Array(n);
+      let x = 0;
+      let y = 0;
+      let i = 1;
+      for (let len = 1; i < n; len += 2) {
+        for (let side = 0; side < 4 && i < n; side++) {
+          const steps = side < 2 ? len : len + 1;
+          const dx = side === 0 ? 1 : side === 2 ? -1 : 0;
+          const dy = side === 1 ? -1 : side === 3 ? 1 : 0;
+          for (let q = 0; q < steps && i < n; q++, i++) {
+            x += dx;
+            y += dy;
+            xs[i] = x;
+            ys[i] = y;
+          }
+        }
+      }
+      let x0 = Infinity;
+      let x1 = -Infinity;
+      let y0 = Infinity;
+      let y1 = -Infinity;
+      for (let k = 0; k < n; k++) {
+        if (xs[k] < x0) x0 = xs[k];
+        if (xs[k] > x1) x1 = xs[k];
+        if (ys[k] < y0) y0 = ys[k];
+        if (ys[k] > y1) y1 = ys[k];
+      }
+      const mx = (x0 + x1) / 2;
+      const my = (y0 + y1) / 2;
+      const half = Math.max(x1 - x0, y1 - y0) / 2;
+      // the spiral is spun around its centre, so it has to fit in a circle
+      const room = Math.max(4, Math.min(w, h) / 2 - Math.max(2, Math.min(w, h) * 0.04));
+      // the largest dot (Size 200 %, highlighted) adds one step to the radius
+      const step = Math.max(0.5, (room - 1) / (half * Math.SQRT2 + 1));
+      const cx = w / 2;
+      const cy = h / 2;
+      for (let k = 0; k < n; k++) {
+        xs[k] = cx + (xs[k] - mx) * step;
+        ys[k] = cy + (ys[k] - my) * step;
+      }
+      return { n, cx, cy, xs, ys, dot: step * 0.5 };
+    },
+    draw(ctx, g, s) {
+      drawDots(ctx, g, s, 1.2);
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  rose: {
+    geometry(n, w, h) {
+      const m = Math.min(w, h) * 0.05;
+      const R = Math.min(w, h) / 2 - m;
+      return { n, cx: w / 2, cy: h / 2, R, r0: R * 0.06, step: TAU / n };
+    },
+    draw(ctx, g, s) {
+      const { n, cx, cy, R, r0, step } = g;
+      const span = R - r0;
+      const a0 = -Math.PI / 2 + s.angle;
+      // Size narrows the wedge; a small gap always stays
+      const wedge = step * 0.93 * clamp(s.k, 0.25, 1);
+      for (let i = 0; i < n; i++) {
+        const v = s.values[i];
+        const hi = s.hiMask[i];
+        const start = a0 + (i + 0.5) * step - wedge / 2;
+        ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
+        ctx.fillStyle = hi ? s.hiColor : s.css[v];
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, r0 + (span * v) / n, start, start + wedge);
+        ctx.closePath();
+        ctx.fill();
+      }
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  heart: {
+    geometry(n, w, h) {
+      // x = 16 sin³ t, y = 13 cos t − 5 cos 2t − 2 cos 3t − cos 4t (y points up)
+      const M = 720;
+      const px = new Float64Array(M + 1);
+      const py = new Float64Array(M + 1);
+      const len = new Float64Array(M + 1);
+      for (let j = 0; j <= M; j++) {
+        const t = (j / M) * TAU;
+        const sn = Math.sin(t);
+        px[j] = 16 * sn * sn * sn;
+        py[j] = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+        if (j) len[j] = len[j - 1] + Math.hypot(px[j] - px[j - 1], py[j] - py[j - 1]);
+      }
+      const curve = walkCurve(px, py, len, n);
+      // the heart is spun around its centre, so the whole curve has to fit in a circle
+      const room = Math.max(4, Math.min(w, h) / 2 - Math.max(2, Math.min(w, h) * 0.04));
+      // dot radius per unit of scale; the largest dot (Size 200 %, highlighted) is 2.31 of them
+      const perDot = (0.46 * curve.total) / n;
+      let scale = (room - 1) / (curve.far + 2.31 * perDot);
+      let dot = perDot * scale;
+      if (dot > room * 0.16) {
+        dot = room * 0.16;
+        scale = (room - 1 - 2.31 * dot) / curve.far;
+      }
+      const cx = w / 2;
+      const cy = h / 2;
+      const xs = curve.xs;
+      const ys = curve.ys;
+      for (let i = 0; i < n; i++) {
+        xs[i] = cx + xs[i] * scale;
+        ys[i] = cy + ys[i] * scale;
+      }
+      return { n, cx, cy, xs, ys, dot, scale };
+    },
+    draw(ctx, g, s) {
+      drawDots(ctx, g, s, 1.4);
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  tree: {
+    geometry(n, w, h) {
+      const m = Math.max(2, Math.min(w, h) * 0.04);
+      const levels = Math.floor(Math.log2(n)) + 1;
+      const last = 2 ** (levels - 1);
+      // the cell leaves room for the largest dot (Size 200 %, highlighted) on the outer levels
+      const cell = Math.max(0.5, Math.min((w - 2 * m - 2) / (last + 0.3), (h - 2 * m - 2) / (levels + 0.3)));
+      // the levels are spread over the height, as far apart as the leaves allow
+      const rowH = clamp((h - 2 * m - 2) / (levels + 0.3), cell, cell * 5);
+      const xs = new Float64Array(n);
+      const ys = new Float64Array(n);
+      const rs = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const depth = Math.floor(Math.log2(i + 1));
+        const slots = 2 ** depth;
+        // every level is half as wide as the one below it, so a node sits above its two children
+        const pitch = (cell * last) / slots;
+        xs[i] = w / 2 + (i + 1 - slots + 0.5 - slots / 2) * pitch;
+        ys[i] = h / 2 + (depth + 0.5 - levels / 2) * rowH;
+        // the root has the whole level to itself, a leaf shares it with its neighbours
+        rs[i] = Math.min(pitch, rowH) * 0.5;
+      }
+      return { n, levels, cell, xs, ys, rs };
+    },
+    draw(ctx, g, s) {
+      const { n, xs, ys, rs } = g;
+      const kk = clamp(0.9 * s.k, 0.2, 1);
+      for (let i = 0; i < n; i++) {
+        const v = s.values[i];
+        const hi = s.hiMask[i];
+        const r = Math.max(0.6, rs[i] * (0.5 + (0.5 * v) / n) * kk);
+        ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
+        ctx.fillStyle = hi ? s.hiColor : s.css[v];
+        ctx.beginPath();
+        ctx.arc(xs[i], ys[i], hi ? Math.max(r * 1.3, r + 1) : r, 0, TAU);
+        ctx.fill();
+      }
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  hex: {
+    geometry(n, w, h) {
+      const m = Math.max(2, Math.min(w, h) * 0.03);
+      const W = Math.max(1, w - 2 * m);
+      const H = Math.max(1, h - 2 * m);
+      // pointy-top hexagons: odd rows are shifted by half a cell
+      let best = { R: 0, cols: 1, rows: n };
+      for (let cols = 1; cols <= n; cols++) {
+        const rows = Math.ceil(n / cols);
+        const R = Math.min(W / (Math.sqrt(3) * (cols + 0.5)), H / (1.5 * rows + 0.5));
+        if (R > best.R) best = { R, cols, rows };
+      }
+      const { R, cols, rows } = best;
+      const dx = Math.sqrt(3) * R;
+      const gw = dx * (cols + 0.5);
+      const gh = R * (1.5 * rows + 0.5);
+      return { n, R, cols, rows, dx, x0: (w - gw) / 2 + dx / 2, y0: (h - gh) / 2 + R };
+    },
+    draw(ctx, g, s) {
+      const { n, R, cols, dx, x0, y0 } = g;
+      const r = R * clamp(0.94 * s.k, 0.2, 1);
+      for (let i = 0; i < n; i++) {
+        const row = Math.floor(i / cols);
+        const cx = x0 + (i % cols) * dx + (row % 2) * dx * 0.5;
+        const cy = y0 + row * 1.5 * R;
+        const hi = s.hiMask[i];
+        ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
+        ctx.fillStyle = hi ? s.hiColor : s.css[s.values[i]];
+        ctx.beginPath();
+        for (let c = 0; c < 6; c++) {
+          const a = -Math.PI / 2 + (c * TAU) / 6;
+          const x = cx + r * Math.cos(a);
+          const y = cy + r * Math.sin(a);
+          if (c) ctx.lineTo(x, y);
+          else ctx.moveTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fill();
       }
     },
   },
