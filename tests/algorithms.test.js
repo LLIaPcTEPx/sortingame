@@ -63,6 +63,7 @@ const TEST_LIMIT = {
   bogo: 6,
   keepbogo: 10,
   bogobogo: 5,
+  bozo: 6,
   slow: 16,
   stooge: 24,
 };
@@ -197,7 +198,7 @@ test('network sorts handle every permutation of 8 elements', () => {
 });
 
 test('non-comparison sorts never compare', () => {
-  for (const id of ['radix', 'counting', 'bucket', 'gravity', 'americanflag', 'sleep']) {
+  for (const id of ['radix', 'counting', 'bucket', 'gravity', 'americanflag', 'sleep', 'pigeonhole', 'msdradix']) {
     const values = makeValues(50, 'shuffle', rng(42));
     const { a } = run(ALG_BY_ID[id], values);
     assert.equal(a.comparisons, 0, `${id} should not compare`);
@@ -207,7 +208,7 @@ test('non-comparison sorts never compare', () => {
 
 test('comparison sorts never write on sorted input when they detect it', () => {
   const values = makeValues(40, 'sorted');
-  for (const id of ['insertion', 'selection', 'bubble', 'cocktail']) {
+  for (const id of ['insertion', 'selection', 'bubble', 'cocktail', 'binaryinsertion', 'ciura', 'pratt', 'bingo', 'natural', 'shear']) {
     const { a } = run(ALG_BY_ID[id], values);
     assert.equal(a.writes, 0, `${id} should not write on sorted input`);
   }

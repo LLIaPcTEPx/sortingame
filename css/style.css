@@ -417,7 +417,6 @@ p {
 /* a narrow card cannot show a long name next to the number and the remove
    button, so the name gets a row of its own */
 .racers.dense .racer-head {
-  flex-wrap: wrap;
   row-gap: 6px;
 }
 
@@ -460,10 +459,41 @@ p {
 
 .racer-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--line);
+}
+
+/* the place a racer took, under the name of its method; the row is always
+   there in a battle, so that nothing jumps when somebody finishes */
+.racer-place {
+  flex: 1 0 100%;
+  order: 6;
+  min-height: 18px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 18px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.racer-place.place-1 {
+  color: #fbbf24;
+}
+
+.racer-place.place-2 {
+  color: #cbd5e1;
+}
+
+.racer-place.place-3 {
+  color: #d97706;
+}
+
+.racer-place.place-4 {
+  color: #8f9bb8;
 }
 
 .racer-num {
@@ -486,25 +516,6 @@ p {
   border: 1px solid var(--line-2);
   border-radius: 9px;
   background: var(--panel-2);
-}
-
-.racer-win {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px 0 8px;
-  border-radius: 999px;
-  background: var(--grad);
-  color: #06101c;
-  font-size: 12.5px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.racer-win .ico {
-  width: 15px;
-  height: 15px;
 }
 
 .racer-remove,
@@ -1137,6 +1148,50 @@ input[type="color"] {
 
 .synth {
   margin: 4px 0 8px;
+}
+
+/* files of your own: one row per kind of sound */
+.samples {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.sample-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  font-size: 13px;
+}
+
+.sample-info {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sample-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sample-file {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sample-row.on .sample-file {
+  color: var(--text);
+}
+
+.file-btn {
+  cursor: pointer;
 }
 
 .field {

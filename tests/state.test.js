@@ -149,12 +149,19 @@ test('nextRival proposes an algorithm nobody uses yet', () => {
   assert.equal(nextRival(['quick', 'merge']), 'heap');
   assert.equal(nextRival(['quick', 'merge', 'heap']), 'insertion');
   assert.equal(nextRival(['quick', 'merge', 'heap', 'insertion']), 'shell');
-  assert.equal(nextRival(['merge', 'heap', 'insertion', 'shell', 'bubble', 'quick']), 'selection');
+  assert.equal(nextRival(['quick', 'merge', 'heap', 'insertion', 'shell']), 'quick3');
+  assert.equal(nextRival(['quick', 'merge', 'heap', 'insertion', 'shell', 'quick3', 'dualpivot']), 'bubble');
+  assert.equal(nextRival(['merge', 'heap', 'insertion', 'shell', 'bubble', 'quick']), 'quick3');
+  assert.equal(nextRival(['merge', 'heap', 'insertion', 'shell', 'quick3', 'dualpivot', 'bubble', 'quick']), 'selection');
   // the favourite list is used up: any other algorithm that takes any array size
-  assert.equal(
-    nextRival(['merge', 'heap', 'insertion', 'shell', 'bubble', 'quick', 'selection', 'comb', 'cocktail', 'gnome', 'tim', 'radix', 'counting', 'bucket']),
-    'intro',
-  );
+  const favourites = [
+    'merge', 'heap', 'insertion', 'shell', 'quick3', 'dualpivot', 'bubble', 'quick', 'selection', 'comb', 'cocktail', 'gnome',
+    'tim', 'radix', 'counting', 'bucket', 'bottomup', 'natural', 'ciura', 'pratt', 'binaryinsertion', 'bingo', 'pigeonhole',
+    'msdradix', 'shear',
+  ];
+  const expected = ALGORITHMS.find((a) => !a.cap && !favourites.includes(a.id)).id;
+  assert.equal(nextRival(favourites), expected);
+  assert.ok(!ALGORITHMS.find((a) => a.id === expected).cap, 'no cap on the array size');
   // every racer of a full battle gets its own algorithm
   const full = ['quick'];
   while (full.length < MAX_RACERS) full.push(nextRival(full));

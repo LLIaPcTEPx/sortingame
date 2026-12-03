@@ -13,6 +13,8 @@ import {
   JINGLE_STEPS,
   DEFAULT_SYNTH,
   FINISH_SECONDS,
+  SYNTH_PRESETS,
+  presetSynth,
   valueToFreq,
   synthFreq,
   sanitizeSynth,
@@ -22,14 +24,29 @@ import {
   finishSeconds,
 } from '../js/sound.js';
 import { EV } from '../js/algorithms.js';
-import { mockAudioContext } from './helpers.js';
+import { SAMPLE_LIMITS } from '../js/samples.js';
+import { mockAudioContext, mockAudioBuffer } from './helpers.js';
 
 const values = [5, 2, 9, 1, 7, 3];
 
-test('five voices with names in both languages: four ready ones and one of your own', () => {
+test('thirteen voices with names in both languages: twelve ready ones and one of your own', () => {
   assert.deepEqual(
     VOICES.map((v) => v.id),
-    ['pure', 'piano', 'glass', 'retro', 'custom'],
+    [
+      'pure',
+      'piano',
+      'glass',
+      'retro',
+      'marimba',
+      'organ',
+      'pluck',
+      'bass',
+      'flute',
+      'synth',
+      'metal',
+      'pizz',
+      'custom',
+    ],
   );
   assert.equal(CUSTOM_VOICE, 'custom');
   for (const v of VOICES) {
@@ -96,8 +113,10 @@ test('every voice handles every event type', () => {
     const oscs = ctx.nodes.filter((n) => n.kind === 'osc');
     assert.ok(oscs.length >= 6 && oscs.every((o) => o.started && o.stopped));
     for (const o of oscs) {
-      // fundamental, overtones up to ×3.01 and the octave of a "mark" note
-      assert.ok(o.frequency.value >= 110 && o.frequency.value <= 110 * 2 ** 5.8, 'frequency in range');
+      // the vibrato of the flute is not a note
+      if (o.frequency.value < 20) continue;
+      // fundamental (an octave down for the bass), overtones up to ×4 and the octave of a "mark" note
+      assert.ok(o.frequency.value >= 55 && o.frequency.value <= 110 * 2 ** 5.8, `${voice.id}: frequency in range`);
     }
     const gains = ctx.nodes.filter((n) => n.kind === 'gain');
     assert.ok(gains.some((g) => g.gain.events.some((e) => e[0] === 'exp' && e[1] > 0.0001)), 'envelope rises');
@@ -625,4 +644,160 @@ test('the mixer remembers the voice and the settings it was given', () => {
   assert.notEqual(snd.voiceDef(), custom);
   snd.setSynth({ wave: 'sine' });
   assert.notEqual(snd.voiceDef(true), custom, 'new settings, new definition');
+});
+
+test('eight presets for the custom sound, all different', () => {
+  assert.deepEqual(
+    SYNTH_PRESETS.map((p) => p.id),
+    ['arcade', 'bells', 'bassline', 'flute', 'keys', 'chip', 'marimba', 'robot'],
+  );
+  const seen = new Set();
+  for (const preset of SYNTH_PRESETS) {
+    assert.ok(preset.name.ru && preset.name.en, `${preset.id} is translated`);
+    const synth = presetSynth(preset.id);
+    assert.deepEqual(synth, sanitizeSynth(preset.synth), `${preset.id} is valid as it is`);
+    assert.equal(synth.finish.on, true, `${preset.id} brings its own jingle`);
+    assert.ok(synth.finish.melody.some((semi) => semi != null), `${preset.id} has a melody`);
+    assert.ok(synth.finish.chord.length >= 2, `${preset.id} has a chord`);
+    const key = JSON.stringify(synth);
+    assert.ok(!seen.has(key), `${preset.id} differs from the other presets`);
+    seen.add(key);
+    assert.notDeepEqual(synth, sanitizeSynth(), `${preset.id} differs from the default sound`);
+  }
+  assert.equal(presetSynth('nope'), null);
+});
+
+test('a file of your own stands in for the sound of an operation', () => {
+  let clock = 0;
+  const ctx = mockAudioContext();
+  const snd = new Sound(ctx, { clock: () => (clock += 100) });
+  const buffer = mockAudioBuffer(0.4);
+  assert.equal(snd.hasSample('swap'), false);
+  assert.equal(snd.setSample('swap', buffer), true);
+  assert.equal(snd.hasSample('swap'), true);
+  assert.equal(snd.setSample('nope', buffer), false, 'only operations and the finish');
+  assert.equal(snd.setSample('swap', null), false);
+  assert.equal(snd.hasSample('nope'), false);
+
+  assert.equal(snd.event(EV.SWAP, values, 1, 4), true);
+  const sources = ctx.nodes.filter((n) => n.kind === 'source');
+  assert.equal(sources.length, 1, 'the file is played once');
+  assert.equal(sources[0].buffer, buffer);
+  assert.equal(sources[0].started, true);
+  assert.equal(sources[0].stopped, true);
+  assert.equal(ctx.nodes.filter((n) => n.kind === 'osc').length, 0, 'and no oscillator is used for it');
+
+  // the other operations still use the voice
+  assert.equal(snd.event(EV.COMPARE, values, 1, 4), true);
+  assert.equal(ctx.nodes.filter((n) => n.kind === 'osc').length >= 1, true);
+
+  snd.clearSample('swap');
+  assert.equal(snd.hasSample('swap'), false);
+  const before = ctx.nodes.filter((n) => n.kind === 'source').length;
+  assert.equal(snd.event(EV.SWAP, values, 1, 4), true);
+  assert.equal(ctx.nodes.filter((n) => n.kind === 'source').length, before, 'the voice is back');
+});
+
+test('the pitch of a file follows the value when it is allowed to', () => {
+  const rates = (follow) => {
+    let clock = 0;
+    const ctx = mockAudioContext();
+    const snd = new Sound(ctx, { clock: () => (clock += 100) });
+    snd.setSample('compare', mockAudioBuffer(0.2), { follow });
+    snd.event(EV.COMPARE, [1, 2, 3, 4, 5, 6, 7, 8], 0, 0);
+    snd.event(EV.COMPARE, [1, 2, 3, 4, 5, 6, 7, 8], 7, 7);
+    return ctx.nodes.filter((n) => n.kind === 'source').map((n) => n.playbackRate.value);
+  };
+  const on = rates(true);
+  assert.ok(Math.abs(on[0] - 0.5) < 1e-9, 'the smallest value is an octave down');
+  assert.ok(Math.abs(on[1] - 2) < 1e-9, 'the largest is an octave up');
+  assert.deepEqual(rates(false), [1, 1], 'without following, the file is played as recorded');
+
+  // the switch applies to every file at once
+  let clock = 0;
+  const ctx = mockAudioContext();
+  const snd = new Sound(ctx, { clock: () => (clock += 100) });
+  snd.setSample('compare', mockAudioBuffer(0.2));
+  snd.setSample('swap', mockAudioBuffer(0.2), { follow: false });
+  snd.setSampleFollow(false);
+  snd.event(EV.COMPARE, values, 5, 0);
+  snd.event(EV.SWAP, values, 5, 0);
+  assert.deepEqual(
+    ctx.nodes.filter((n) => n.kind === 'source').map((n) => n.playbackRate.value),
+    [1, 1],
+  );
+});
+
+test('the settings of the custom voice count for a file too', () => {
+  const play = (synth) => {
+    const ctx = mockAudioContext();
+    const snd = new Sound(ctx, { clock: () => 100, synth });
+    snd.setVoice(CUSTOM_VOICE);
+    snd.setSample('swap', mockAudioBuffer(0.2));
+    const played = snd.event(EV.SWAP, values, 1, 4);
+    return { played, sources: ctx.nodes.filter((n) => n.kind === 'source') };
+  };
+  const off = play({ ops: { swap: { on: false } } });
+  assert.equal(off.played, false, 'the switch of the operation turns the file off');
+  assert.equal(off.sources.length, 0);
+
+  const shifted = play({ ops: { swap: { on: true, vol: 100, shift: 12 } }, wave: 'sine' });
+  assert.equal(shifted.played, true);
+  assert.equal(shifted.sources.length, 1);
+  // value 2 of 6: a little above the lowest → about 0.63 × 2 (one octave up)
+  const rate = shifted.sources[0].playbackRate.value;
+  assert.ok(rate > 1.2 && rate < 1.4, `rate ${rate}`);
+});
+
+test('a file is cut to its limit and brought to a sensible loudness', () => {
+  const play = (kind, buffer) => {
+    const ctx = mockAudioContext();
+    const snd = new Sound(ctx, { clock: () => 0 });
+    snd.setSample(kind, buffer);
+    if (kind === 'finish') snd.playFinish(0, 1, true);
+    else snd.event(EV[kind.toUpperCase()], values, 0, 0);
+    const src = ctx.nodes.find((n) => n.kind === 'source');
+    return { src, env: ctx.nodes.filter((n) => n.kind === 'gain').find((g) => g.outputs.includes(snd.out)) };
+  };
+  const op = play('compare', mockAudioBuffer(5));
+  // the pitch follows the value here, so the limit is on the time the sound lasts
+  assert.ok(Math.abs(op.src.stopAt - (SAMPLE_LIMITS.opSeconds + 0.01)) < 1e-9, 'an operation sound stops after 1.5 s');
+  const fin = play('finish', mockAudioBuffer(30));
+  assert.ok(Math.abs(fin.src.stopAt - (SAMPLE_LIMITS.finishSeconds + 0.01)) < 1e-9, 'the finish after 12 s');
+  const peak = Math.max(...op.env.gain.events.map((e) => e[1]));
+  assert.ok(Math.abs(peak - 0.5 * 0.9) < 1e-6, `a full-scale file is played at ${peak}`);
+
+  // a quiet file is brought up, but not more than four times
+  const quiet = play('compare', mockAudioBuffer(1, { fill: () => 0.1 }));
+  const quietPeak = Math.max(...quiet.env.gain.events.map((e) => e[1]));
+  assert.ok(Math.abs(quietPeak - 0.5 * 4) < 1e-6, `a quiet file is played at ${quietPeak}`);
+});
+
+test('a file for the finish replaces the jingle and rises with the place', () => {
+  const ctx = mockAudioContext();
+  const snd = new Sound(ctx);
+  const buffer = mockAudioBuffer(3);
+  snd.setSample('finish', buffer);
+  assert.equal(snd.tailSeconds(1), 3, 'the video waits for the file');
+  snd.setSample('finish', mockAudioBuffer(30));
+  assert.equal(snd.tailSeconds(1), SAMPLE_LIMITS.finishSeconds, 'but not longer than the limit');
+  snd.setSample('finish', buffer);
+  assert.equal(snd.complete(0, 3, false), true);
+  assert.equal(snd.complete(1, 3, false), true);
+  assert.equal(snd.complete(9, 3, true), true);
+  const sources = ctx.nodes.filter((n) => n.kind === 'source');
+  assert.equal(sources.length, 3);
+  assert.equal(ctx.nodes.filter((n) => n.kind === 'osc').length, 0, 'no jingle is played');
+  assert.equal(sources[0].playbackRate.value, 1);
+  assert.ok(Math.abs(sources[1].playbackRate.value - 2 ** (2 / 12)) < 1e-9, 'two semitones higher');
+  assert.ok(Math.abs(sources[2].playbackRate.value - 2) < 1e-9, 'at most an octave higher');
+
+  snd.clearSample('finish');
+  assert.equal(snd.tailSeconds(1), FINISH_SECONDS);
+  assert.equal(snd.previewSample('finish'), false, 'nothing to listen to');
+  snd.setSample('finish', buffer);
+  assert.equal(snd.previewSample('finish'), true);
+  const asleep = new Sound(mockAudioContext({ state: 'suspended' }));
+  asleep.setSample('finish', buffer);
+  assert.equal(asleep.previewSample('finish'), false);
 });

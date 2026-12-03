@@ -137,6 +137,16 @@ export const SHAPES = [
   { id: 'heart', circular: true, name: { ru: 'Сердце', en: 'Heart' } },
   { id: 'tree', circular: false, name: { ru: 'Дерево', en: 'Tree' } },
   { id: 'hex', circular: false, name: { ru: 'Соты', en: 'Honeycomb' } },
+  { id: 'star', circular: true, name: { ru: 'Звезда', en: 'Star' } },
+  { id: 'infinity', circular: true, name: { ru: 'Бесконечность', en: 'Infinity' } },
+  { id: 'butterfly', circular: true, name: { ru: 'Бабочка', en: 'Butterfly' } },
+  { id: 'lissajous', circular: true, name: { ru: 'Лиссажу', en: 'Lissajous' } },
+  { id: 'snowflake', circular: true, name: { ru: 'Снежинка', en: 'Snowflake' } },
+  { id: 'donut', circular: true, name: { ru: 'Пончик', en: 'Donut' } },
+  { id: 'wave', circular: false, name: { ru: 'Волна', en: 'Wave' } },
+  { id: 'helix', circular: false, name: { ru: 'ДНК', en: 'DNA' } },
+  { id: 'hilbert', circular: false, name: { ru: 'Гильберт', en: 'Hilbert' } },
+  { id: 'hourglass', circular: false, name: { ru: 'Песочные часы', en: 'Hourglass' } },
 ];
 
 export const SHAPE_BY_ID = Object.fromEntries(SHAPES.map((s) => [s.id, s]));
@@ -216,11 +226,11 @@ function walkCurve(px, py, len, n) {
   return { xs, ys, far, total };
 }
 
-/** A round dot for a shape that lays its dots out in advance. */
-function drawDots(ctx, g, s, kMax) {
+/** A round dot for a shape that lays its dots out in advance; `spin` turns the layout around its centre. */
+function drawDots(ctx, g, s, kMax, spin = true) {
   const { n, cx, cy, xs, ys } = g;
-  const c = Math.cos(s.angle);
-  const sn = Math.sin(s.angle);
+  const c = spin ? Math.cos(s.angle) : 1;
+  const sn = spin ? Math.sin(s.angle) : 0;
   const kk = clamp(s.k, 0.3, kMax);
   for (let i = 0; i < n; i++) {
     const dx = xs[i] - cx;
@@ -231,6 +241,75 @@ function drawDots(ctx, g, s, kMax) {
     ctx.fillStyle = hi ? s.hiColor : s.css[s.values[i]];
     fillDot(ctx, s.glyph, cx + dx * c - dy * sn, cy + dx * sn + dy * c, hi ? Math.max(base * 1.35, base + 1) : base);
   }
+}
+
+/**
+ * A closed curve as dense samples `px`/`py` with the running length `len`:
+ * `fn(t)` gives the point at `t` in [0, turns · 2π).
+ */
+function sampleCurve(fn, M, turns = 1) {
+  const px = new Float64Array(M + 1);
+  const py = new Float64Array(M + 1);
+  const len = new Float64Array(M + 1);
+  for (let j = 0; j <= M; j++) {
+    const [x, y] = fn((j / M) * TAU * turns);
+    px[j] = x;
+    py[j] = y;
+    if (j) len[j] = len[j - 1] + Math.hypot(px[j] - px[j - 1], py[j] - py[j - 1]);
+  }
+  return { px, py, len };
+}
+
+/**
+ * Dots along such a curve, fitted into a circle around the centre of the box
+ * so that the whole curve can be spun. `kMax` is the largest Size factor the
+ * layout may use.
+ */
+function curveGeometry(curve, n, w, h, kMax = 1.4) {
+  const walked = walkCurve(curve.px, curve.py, curve.len, n);
+  const room = Math.max(4, Math.min(w, h) / 2 - Math.max(2, Math.min(w, h) * 0.04));
+  // dot radius per unit of scale; the largest dot (Size 200 %, highlighted) is 1.22 × 1.35 × kMax of them
+  const big = 1.647 * kMax;
+  const perDot = (0.46 * walked.total) / n;
+  let scale = (room - 1) / (walked.far + big * perDot);
+  let dot = perDot * scale;
+  if (dot > room * 0.16) {
+    dot = room * 0.16;
+    scale = walked.far > 0 ? (room - 1 - big * dot) / walked.far : 1;
+  }
+  const cx = w / 2;
+  const cy = h / 2;
+  const xs = walked.xs;
+  const ys = walked.ys;
+  for (let i = 0; i < n; i++) {
+    xs[i] = cx + xs[i] * scale;
+    ys[i] = cy + ys[i] * scale;
+  }
+  return { n, cx, cy, xs, ys, dot, scale };
+}
+
+/**
+ * Where the `d`-th point of a Hilbert curve of the given order sits: the
+ * cells of a 2^order × 2^order grid, every step one cell along the curve.
+ */
+function hilbertPoint(d, order) {
+  let x = 0;
+  let y = 0;
+  for (let s = 1, t = d; s < 2 ** order; s <<= 1) {
+    const rx = 1 & (t >> 1);
+    const ry = 1 & (t ^ rx);
+    if (ry === 0) {
+      if (rx === 1) {
+        x = s - 1 - x;
+        y = s - 1 - y;
+      }
+      [x, y] = [y, x];
+    }
+    x += s * rx;
+    y += s * ry;
+    t >>= 2;
+  }
+  return [x, y];
 }
 
 const defs = {
@@ -812,6 +891,264 @@ const defs = {
         }
         ctx.closePath();
         ctx.fill();
+      }
+    },
+  },
+  /* ---------------------------------------------------------------- */
+  star: {
+    geometry(n, w, h) {
+      // ten corners: outer radius 1, inner 0.42
+      const corners = [];
+      for (let k = 0; k < 10; k++) {
+        const a = -Math.PI / 2 + (k * Math.PI) / 5;
+        const r = k % 2 ? 0.42 : 1;
+        corners.push([r * Math.cos(a), r * Math.sin(a)]);
+      }
+      const curve = sampleCurve((t) => {
+        const u = (t / TAU) * 10;
+        const k = Math.min(9, Math.floor(u));
+        const f = u - k;
+        const p = corners[k];
+        const q = corners[(k + 1) % 10];
+        return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
+      }, 400);
+      return curveGeometry(curve, n, w, h);
+    },
+    draw(ctx, g, s) {
+      drawDots(ctx, g, s, 1.4);
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  infinity: {
+    geometry(n, w, h) {
+      // the lemniscate of Bernoulli: x = cos t / (1 + sin² t), y = sin t · cos t / (1 + sin² t).
+      // It starts a quarter-turn late: two dots would otherwise both sit in the crossing in the middle.
+      const curve = sampleCurve((t) => {
+        const d = 1 + Math.sin(t + Math.PI / 4) ** 2;
+        return [Math.cos(t + Math.PI / 4) / d, (Math.sin(t + Math.PI / 4) * Math.cos(t + Math.PI / 4)) / d];
+      }, 720);
+      return curveGeometry(curve, n, w, h);
+    },
+    draw(ctx, g, s) {
+      drawDots(ctx, g, s, 1.4);
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  butterfly: {
+    geometry(n, w, h) {
+      // the butterfly curve: r = e^cos t − 2 cos 4t, four wings around a narrow waist
+      const curve = sampleCurve((t) => {
+        const r = Math.exp(Math.cos(t)) - 2 * Math.cos(4 * t);
+        return [r * Math.sin(t), -r * Math.cos(t)];
+      }, 1440);
+      return curveGeometry(curve, n, w, h);
+    },
+    draw(ctx, g, s) {
+      drawDots(ctx, g, s, 1.4);
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  lissajous: {
+    geometry(n, w, h) {
+      // x = cos 3t, y = sin 2t, a twelfth of a turn late so that two dots do not share a crossing
+      const curve = sampleCurve((t) => [Math.cos(3 * (t + Math.PI / 12)), Math.sin(2 * (t + Math.PI / 12))], 1440);
+      return curveGeometry(curve, n, w, h);
+    },
+    draw(ctx, g, s) {
+      drawDots(ctx, g, s, 1.4);
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  snowflake: {
+    geometry(n, w, h) {
+      const m = Math.min(w, h) * 0.05;
+      const R = Math.min(w, h) / 2 - m;
+      const perArm = Math.ceil(n / 6);
+      // dots one step apart along an arm; at the usual size the dots never touch,
+      // neither along an arm nor in the first ring of six
+      const step = Math.max(0.5, (R - 1) / (perArm + 1));
+      return { n, cx: w / 2, cy: h / 2, step, r0: step * 0.8, dot: step * 0.3, perArm };
+    },
+    draw(ctx, g, s) {
+      const { n, cx, cy, step, r0 } = g;
+      const kk = clamp(s.k, 0.3, 1.4);
+      const a0 = -Math.PI / 2 + s.angle;
+      for (let i = 0; i < n; i++) {
+        const a = a0 + ((i % 6) * Math.PI) / 3;
+        const r = r0 + (Math.floor(i / 6) + 0.5) * step;
+        const hi = s.hiMask[i];
+        const base = g.dot * (0.72 + (0.5 * s.values[i]) / n) * kk;
+        ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
+        ctx.fillStyle = hi ? s.hiColor : s.css[s.values[i]];
+        fillDot(ctx, s.glyph, cx + r * Math.cos(a), cy + r * Math.sin(a), hi ? Math.max(base * 1.35, base + 1) : base);
+      }
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  donut: {
+    geometry(n, w, h) {
+      const m = Math.min(w, h) * 0.05;
+      const R = Math.min(w, h) / 2 - m;
+      return { n, cx: w / 2, cy: h / 2, R, r0: R * 0.3, step: TAU / n };
+    },
+    draw(ctx, g, s) {
+      const { n, cx, cy, R, r0, step } = g;
+      const span = R - r0;
+      const a0 = -Math.PI / 2 + s.angle;
+      // Size narrows the segment; a small gap always stays
+      const wedge = step * 0.93 * clamp(s.k, 0.25, 1);
+      for (let i = 0; i < n; i++) {
+        const v = s.values[i];
+        const hi = s.hiMask[i];
+        const start = a0 + (i + 0.5) * step - wedge / 2;
+        ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
+        ctx.fillStyle = hi ? s.hiColor : s.css[v];
+        ctx.beginPath();
+        // a piece of the ring: from the edge of the hole out to the value
+        ctx.arc(cx, cy, r0, start, start + wedge);
+        ctx.arc(cx, cy, r0 + (span * v) / n, start + wedge, start, true);
+        ctx.closePath();
+        ctx.fill();
+      }
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  wave: {
+    geometry(n, w, h) {
+      const m = Math.max(2, Math.min(w, h) * 0.05);
+      const span = Math.max(1, w - 2 * m);
+      const slot = span / n;
+      const room = Math.max(1, h / 2 - m);
+      const dot = Math.min(slot * 0.46, room * 0.18);
+      // the largest dot (Size 200 %, highlighted) stays inside the box
+      const A = Math.max(0, room - 2.31 * dot - 1);
+      const turns = clamp(n / 28, 1, 5);
+      const xs = new Float64Array(n);
+      const ys = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n;
+        xs[i] = m + t * span;
+        ys[i] = h / 2 - A * Math.sin(TAU * turns * t);
+      }
+      return { n, cx: w / 2, cy: h / 2, xs, ys, dot, A, turns };
+    },
+    draw(ctx, g, s) {
+      drawDots(ctx, g, s, 1.4, false);
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  helix: {
+    geometry(n, w, h) {
+      const m = Math.max(2, Math.min(w, h) * 0.05);
+      const span = Math.max(1, w - 2 * m);
+      const slot = span / n;
+      const room = Math.max(1, h / 2 - m);
+      const dot = Math.min(slot * 0.46, room * 0.18);
+      const A = Math.max(0, room - 2.31 * dot - 1);
+      const turns = clamp(n / 20, 1, 8);
+      const xs = new Float64Array(n);
+      const ys = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n;
+        // two strands a half-turn apart; every other element belongs to the other one
+        xs[i] = m + t * span;
+        ys[i] = h / 2 + (i % 2 ? -1 : 1) * A * Math.cos(TAU * turns * t);
+      }
+      return { n, cx: w / 2, cy: h / 2, xs, ys, dot, A, turns };
+    },
+    draw(ctx, g, s) {
+      drawDots(ctx, g, s, 1.4, false);
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  hilbert: {
+    geometry(n, w, h) {
+      const m = Math.max(2, Math.min(w, h) * 0.04);
+      const room = Math.max(1, Math.min(w, h) / 2 - m);
+      const side = room * 2;
+      const order = n <= 1 ? 0 : Math.ceil(Math.log2(n) / 2);
+      const size = 2 ** order;
+      const cell = side / size;
+      const xs = new Float64Array(n);
+      const ys = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const [gx, gy] = hilbertPoint(i, order);
+        xs[i] = w / 2 - side / 2 + (gx + 0.5) * cell;
+        ys[i] = h / 2 - side / 2 + (gy + 0.5) * cell;
+      }
+      return { n, cx: w / 2, cy: h / 2, xs, ys, order, size, cell, dot: Math.min(cell * 0.46, room * 0.16) };
+    },
+    draw(ctx, g, s) {
+      drawDots(ctx, g, s, 1.4, false);
+    },
+  },
+
+  /* ---------------------------------------------------------------- */
+  hourglass: {
+    geometry(n, w, h) {
+      const m = Math.max(2, Math.min(w, h) * 0.03);
+      const rows = clamp(Math.round(Math.sqrt(1.4 * n)), 1, n);
+      // wide at the top and at the bottom, narrow in the middle
+      const widths = [];
+      for (let j = 0; j < rows; j++) {
+        const u = rows > 1 ? Math.abs((2 * j) / (rows - 1) - 1) : 1;
+        widths.push(0.3 + 0.7 * u);
+      }
+      const sum = widths.reduce((a, b) => a + b, 0);
+      const counts = widths.map((x) => Math.max(1, Math.floor((n * x) / sum)));
+      let left = n - counts.reduce((a, b) => a + b, 0);
+      // what is left goes to the outer rows, two at a time, so that both halves stay alike
+      if (left % 2 === 1) {
+        counts[rows >> 1]++;
+        left--;
+      }
+      for (let a = 0; left > 0 && a < rows; a++) {
+        const b = rows - 1 - a;
+        if (a === b) break;
+        counts[a]++;
+        counts[b]++;
+        left -= 2;
+      }
+      for (let j = 0; left < 0; j = (j + 1) % rows) {
+        if (counts[j] > 1) {
+          counts[j]--;
+          left++;
+        }
+      }
+      const widest = Math.max(...counts);
+      // the cell leaves room for the largest dot (Size 200 %, highlighted)
+      const cell = Math.max(0.5, Math.min((w - 2 * m - 2) / (widest + 0.3), (h - 2 * m - 2) / (0.9 * rows + 0.4)));
+      const rowH = cell * 0.9;
+      const top = h / 2 - ((rows - 1) * rowH) / 2;
+      const xs = new Float64Array(n);
+      const ys = new Float64Array(n);
+      let i = 0;
+      for (let j = 0; j < rows; j++) {
+        for (let q = 0; q < counts[j]; q++, i++) {
+          xs[i] = w / 2 + (q - (counts[j] - 1) / 2) * cell;
+          ys[i] = top + j * rowH;
+        }
+      }
+      return { n, rows, cell, counts, xs, ys };
+    },
+    draw(ctx, g, s) {
+      const { n, cell, xs, ys } = g;
+      const kk = clamp(0.9 * s.k, 0.2, 1);
+      for (let i = 0; i < n; i++) {
+        const v = s.values[i];
+        const hi = s.hiMask[i];
+        const r = Math.max(0.6, cell * 0.5 * (0.45 + (0.55 * v) / n) * kk);
+        ctx.globalAlpha = hi || s.done[i] ? 1 : s.dim;
+        ctx.fillStyle = hi ? s.hiColor : s.css[v];
+        fillDot(ctx, s.glyph, xs[i], ys[i], hi ? Math.max(r * 1.3, r + 1) : r);
       }
     },
   },

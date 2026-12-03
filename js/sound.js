@@ -2,14 +2,25 @@
  * Sound: every operation on the array plays a short note whose pitch depends
  * on the value of the element, so a sorting run becomes a melody.
  *
- * Four ready voices (all free):
- *   pure   – soft sine with a quiet octave
- *   piano  – three harmonics through a closing low-pass
- *   glass  – FM bell with an inharmonic partial
- *   retro  – square wave "chiptune"
+ * Twelve ready voices (all free):
+ *   pure     – soft sine with a quiet octave
+ *   piano    – three harmonics through a closing low-pass
+ *   glass    – FM bell with an inharmonic partial
+ *   retro    – square wave "chiptune"
+ *   marimba  – a wooden bar: the fundamental and a short fourth harmonic
+ *   organ    – four stacked sines
+ *   pluck    – a plucked string: a saw wave through a closing low-pass
+ *   bass     – an octave down, with the fundamental on top
+ *   flute    – a sine with vibrato and a little breath
+ *   synth    – two detuned saw waves through a low-pass
+ *   metal    – a bright FM bell with a very inharmonic partial
+ *   pizz     – a short, dry pizzicato
  * and one voice of your own (`custom`): its waveform, length, attack, pitch
  * range, scale and the sound of every single operation (compare, swap, write,
- * read, mark) are set in the Sound tab and stored with the settings.
+ * read, mark) are set in the Sound tab and stored with the settings. Ready-made
+ * settings for it are the presets (`SYNTH_PRESETS`).
+ * Files of your own can stand in for any operation and for the finish jingle
+ * (`setSample`).
  *
  * A sort that reaches the end is rewarded with a short jingle (`complete`):
  * a rising C-major figure on a soft bell, and a chord when everything is done.
@@ -22,6 +33,7 @@
  */
 
 import { EV } from './algorithms.js';
+import { SAMPLE_KINDS, SAMPLE_LIMITS } from './samples.js';
 
 export const CUSTOM_VOICE = 'custom';
 
@@ -30,6 +42,14 @@ export const VOICES = [
   { id: 'piano', name: { ru: 'Пианино', en: 'Piano' } },
   { id: 'glass', name: { ru: 'Стекло', en: 'Glass' } },
   { id: 'retro', name: { ru: 'Ретро', en: 'Retro' } },
+  { id: 'marimba', name: { ru: 'Маримба', en: 'Marimba' } },
+  { id: 'organ', name: { ru: 'Орган', en: 'Organ' } },
+  { id: 'pluck', name: { ru: 'Струна', en: 'Pluck' } },
+  { id: 'bass', name: { ru: 'Бас', en: 'Bass' } },
+  { id: 'flute', name: { ru: 'Флейта', en: 'Flute' } },
+  { id: 'synth', name: { ru: 'Синт', en: 'Synth' } },
+  { id: 'metal', name: { ru: 'Металл', en: 'Metal' } },
+  { id: 'pizz', name: { ru: 'Пиццикато', en: 'Pizzicato' } },
   { id: CUSTOM_VOICE, name: { ru: 'Свой', en: 'Yours' } },
 ];
 
@@ -99,6 +119,25 @@ const OP_BY_EV = {
   [EV.MARK]: 'mark',
   [EV.MARKRANGE]: 'mark',
 };
+
+/** How loud every kind of operation is with the ready voices. */
+const BUILTIN_LEVEL = { compare: 0.5, swap: 0.8, set: 0.7, read: 0.34, mark: 0.2 };
+
+/** The loudest sample of a decoded file (0 when it is silent). */
+function peakOf(buffer) {
+  let peak = 0;
+  const channels = Math.min(buffer.numberOfChannels || 1, 2);
+  for (let c = 0; c < channels; c++) {
+    const data = buffer.getChannelData(c);
+    // a long file is sampled rather than read to the end
+    const step = Math.max(1, Math.floor(data.length / 20000));
+    for (let i = 0; i < data.length; i += step) {
+      const v = Math.abs(data[i]);
+      if (v > peak) peak = v;
+    }
+  }
+  return peak;
+}
 
 /** Notes the jingle editor offers: semitones above C5, from the highest to the lowest. */
 export const JINGLE_ROWS = [12, 9, 7, 4, 2, 0, -3, -5];
@@ -222,6 +261,144 @@ export function sanitizeSynth(raw) {
 }
 
 /**
+ * Ready-made settings for the custom voice and jingle. A preset only lists
+ * what it changes; everything else comes from `DEFAULT_SYNTH`.
+ *
+ * `melody` holds semitones above C5 for the seven steps (`null` = a rest) and
+ * `chord` the notes of the final chord.
+ */
+export const SYNTH_PRESETS = [
+  {
+    id: 'arcade',
+    name: { ru: 'Аркада', en: 'Arcade' },
+    synth: {
+      wave: 'square', octave: 0, attack: 0.002, dur: 0.09, low: 220, range: 2.4, scale: 'penta',
+      ops: {
+        compare: { on: true, vol: 40, shift: 0 },
+        swap: { on: true, vol: 75, shift: 0 },
+        set: { on: true, vol: 60, shift: 0 },
+        read: { on: true, vol: 25, shift: 0 },
+        mark: { on: true, vol: 35, shift: 12 },
+      },
+      finish: { on: true, wave: 'square', dur: 0.5, gap: 0.07, level: 55, melody: [0, 4, 7, 12, 7, 12, null], chord: [12, 7, 4, 0] },
+    },
+  },
+  {
+    id: 'bells',
+    name: { ru: 'Колокола', en: 'Bells' },
+    synth: {
+      wave: 'sine', octave: 0.7, attack: 0.002, dur: 0.6, low: 220, range: 2.5, scale: 'major',
+      ops: {
+        compare: { on: true, vol: 45, shift: 0 },
+        swap: { on: true, vol: 70, shift: 0 },
+        set: { on: true, vol: 60, shift: 0 },
+        read: { on: true, vol: 30, shift: 0 },
+        mark: { on: true, vol: 40, shift: 7 },
+      },
+      finish: { on: true, wave: 'sine', dur: 1.4, gap: 0.16, level: 60, melody: [7, 4, 0, -5, 0, 4, 7], chord: [12, 7, 4, 0] },
+    },
+  },
+  {
+    id: 'bassline',
+    name: { ru: 'Басовая линия', en: 'Bass line' },
+    synth: {
+      wave: 'triangle', octave: 0, attack: 0.006, dur: 0.22, low: 55, range: 2, scale: 'penta',
+      ops: {
+        compare: { on: true, vol: 55, shift: 0 },
+        swap: { on: true, vol: 90, shift: 7 },
+        set: { on: true, vol: 80, shift: 0 },
+        read: { on: true, vol: 30, shift: 0 },
+        mark: { on: true, vol: 45, shift: 12 },
+      },
+      finish: { on: true, wave: 'triangle', dur: 0.8, gap: 0.11, level: 70, melody: [-5, -5, 0, 0, 4, null, null], chord: [12, 7, 4, 0] },
+    },
+  },
+  {
+    id: 'flute',
+    name: { ru: 'Флейта', en: 'Flute' },
+    synth: {
+      wave: 'sine', octave: 0.15, attack: 0.04, dur: 0.4, low: 220, range: 2, scale: 'major',
+      ops: {
+        compare: { on: true, vol: 50, shift: 0 },
+        swap: { on: true, vol: 70, shift: 0 },
+        set: { on: true, vol: 60, shift: 0 },
+        read: { on: true, vol: 25, shift: 0 },
+        mark: { on: true, vol: 30, shift: 0 },
+      },
+      finish: { on: true, wave: 'sine', dur: 1, gap: 0.14, level: 55, melody: [0, 2, 4, 7, 4, 2, 0], chord: [12, 7, 4, 0] },
+    },
+  },
+  {
+    id: 'keys',
+    name: { ru: 'Клавиши', en: 'Keys' },
+    synth: {
+      wave: 'triangle', octave: 0.5, attack: 0.003, dur: 0.35, low: 110, range: 3.2, scale: 'auto',
+      ops: {
+        compare: { on: true, vol: 50, shift: 0 },
+        swap: { on: true, vol: 80, shift: 0 },
+        set: { on: true, vol: 70, shift: 0 },
+        read: { on: true, vol: 34, shift: 0 },
+        mark: { on: true, vol: 30, shift: 12 },
+      },
+      finish: { on: true, wave: 'triangle', dur: 1, gap: 0.1, level: 60, melody: [-5, 0, 4, 7, null, null, null], chord: [12, 7, 4, 0] },
+    },
+  },
+  {
+    id: 'chip',
+    name: { ru: 'Чиптюн', en: 'Chiptune' },
+    synth: {
+      wave: 'square', octave: 0.2, attack: 0.001, dur: 0.07, low: 330, range: 2.5, scale: 'chromatic',
+      ops: {
+        compare: { on: true, vol: 35, shift: 0 },
+        swap: { on: true, vol: 70, shift: 0 },
+        set: { on: true, vol: 60, shift: -12 },
+        read: { on: true, vol: 20, shift: 0 },
+        mark: { on: true, vol: 40, shift: 12 },
+      },
+      finish: { on: true, wave: 'square', dur: 0.3, gap: 0.05, level: 55, melody: [12, 7, 4, 0, 4, 7, 12], chord: [12, 7, 4, 0] },
+    },
+  },
+  {
+    id: 'marimba',
+    name: { ru: 'Маримба', en: 'Marimba' },
+    synth: {
+      wave: 'sine', octave: 0.4, attack: 0.002, dur: 0.28, low: 165, range: 2.6, scale: 'penta',
+      ops: {
+        compare: { on: true, vol: 55, shift: 0 },
+        swap: { on: true, vol: 85, shift: 0 },
+        set: { on: true, vol: 70, shift: 0 },
+        read: { on: true, vol: 35, shift: 0 },
+        mark: { on: true, vol: 45, shift: 12 },
+      },
+      finish: { on: true, wave: 'sine', dur: 0.6, gap: 0.08, level: 65, melody: [0, 4, 7, 12, null, null, null], chord: [12, 7, 4, 0] },
+    },
+  },
+  {
+    id: 'robot',
+    name: { ru: 'Робот', en: 'Robot' },
+    synth: {
+      wave: 'sawtooth', octave: 0, attack: 0.001, dur: 0.08, low: 110, range: 1.5, scale: 'chromatic',
+      ops: {
+        compare: { on: true, vol: 45, shift: 7 },
+        swap: { on: true, vol: 80, shift: -12 },
+        set: { on: true, vol: 65, shift: 0 },
+        read: { on: true, vol: 25, shift: 12 },
+        mark: { on: true, vol: 40, shift: 0 },
+      },
+      finish: { on: true, wave: 'sawtooth', dur: 0.4, gap: 0.06, level: 50, melody: [0, 0, 12, 0, 7, null, null], chord: [12, 7, 4, 0] },
+    },
+  },
+];
+
+export const PRESET_BY_ID = Object.fromEntries(SYNTH_PRESETS.map((p) => [p.id, p]));
+
+/** The complete, valid settings of a preset (or `null` when there is no such preset). */
+export function presetSynth(id) {
+  const preset = PRESET_BY_ID[id];
+  return preset ? sanitizeSynth(preset.synth) : null;
+}
+
+/**
  * Frequency of the note a custom voice plays for value `v` of `n`.
  * With the 'auto' scale small arrays are snapped to a pentatonic scale.
  */
@@ -322,6 +499,169 @@ const VOICE_DEFS = {
       o.connect(lp);
       lp.connect(out);
       return o;
+    },
+  },
+  marimba: {
+    level: 0.95,
+    dur: 0.3,
+    attack: 0.002,
+    build(ctx, out, f, t) {
+      const dur = this.dur + 0.03;
+      const main = startOsc(ctx, 'sine', f, t, dur);
+      // the fourth harmonic of a wooden bar dies away quickly
+      const over = startOsc(ctx, 'sine', f * 4, t, 0.09);
+      const og = ctx.createGain();
+      og.gain.setValueAtTime(0.4, t);
+      og.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+      main.connect(out);
+      over.connect(og);
+      og.connect(out);
+      return main;
+    },
+  },
+  organ: {
+    level: 0.8,
+    dur: 0.3,
+    attack: 0.012,
+    build(ctx, out, f, t) {
+      const dur = this.dur + 0.03;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = Math.min(f * 6, 9000);
+      lp.connect(out);
+      // drawbars: the fundamental and three octaves above it, quieter and quieter
+      const partials = [
+        [1, 1],
+        [2, 0.5],
+        [3, 0.22],
+        [4, 0.1],
+      ];
+      let main = null;
+      for (const [mult, gain] of partials) {
+        const o = startOsc(ctx, 'sine', f * mult, t, dur);
+        const g = ctx.createGain();
+        g.gain.value = gain;
+        o.connect(g);
+        g.connect(lp);
+        main = main || o;
+      }
+      return main;
+    },
+  },
+  pluck: {
+    level: 0.8,
+    dur: 0.28,
+    attack: 0.002,
+    build(ctx, out, f, t) {
+      const dur = this.dur + 0.03;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.value = 2;
+      lp.frequency.setValueAtTime(Math.min(f * 8, 12000), t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(f * 1.5, 300), t + dur * 0.6);
+      const o = startOsc(ctx, 'sawtooth', f, t, dur);
+      o.connect(lp);
+      lp.connect(out);
+      return o;
+    },
+  },
+  bass: {
+    level: 1,
+    dur: 0.2,
+    attack: 0.004,
+    build(ctx, out, f, t) {
+      const dur = this.dur + 0.03;
+      const main = startOsc(ctx, 'triangle', f / 2, t, dur);
+      const over = startOsc(ctx, 'sine', f, t, dur);
+      const og = ctx.createGain();
+      og.gain.value = 0.4;
+      main.connect(out);
+      over.connect(og);
+      og.connect(out);
+      return main;
+    },
+  },
+  flute: {
+    level: 0.85,
+    dur: 0.34,
+    attack: 0.035,
+    build(ctx, out, f, t) {
+      const dur = this.dur + 0.03;
+      const main = startOsc(ctx, 'sine', f, t, dur);
+      // vibrato: a slow oscillator that bends the pitch a little
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 5.5;
+      const depth = ctx.createGain();
+      depth.gain.value = f * 0.006;
+      lfo.connect(depth);
+      depth.connect(main.frequency);
+      lfo.start(t);
+      lfo.stop(t + dur);
+      const breath = startOsc(ctx, 'triangle', f * 2, t, dur);
+      const bg = ctx.createGain();
+      bg.gain.value = 0.08;
+      main.connect(out);
+      breath.connect(bg);
+      bg.connect(out);
+      return main;
+    },
+  },
+  synth: {
+    level: 0.5,
+    dur: 0.22,
+    attack: 0.006,
+    build(ctx, out, f, t) {
+      const dur = this.dur + 0.03;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.value = 1.2;
+      lp.frequency.setValueAtTime(Math.min(f * 6, 10000), t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(f * 2, 400), t + dur);
+      // two saw waves a few cents apart beat against each other
+      const a = startOsc(ctx, 'sawtooth', f * 0.996, t, dur);
+      const b = startOsc(ctx, 'sawtooth', f * 1.004, t, dur);
+      a.connect(lp);
+      b.connect(lp);
+      lp.connect(out);
+      return a;
+    },
+  },
+  metal: {
+    level: 0.6,
+    dur: 0.36,
+    attack: 0.001,
+    build(ctx, out, f, t) {
+      const dur = this.dur + 0.03;
+      const car = startOsc(ctx, 'sine', f, t, dur);
+      const mod = startOsc(ctx, 'sine', f * 2.76, t, dur);
+      const mg = ctx.createGain();
+      mg.gain.setValueAtTime(f * 3, t);
+      mg.gain.exponentialRampToValueAtTime(f * 0.1, t + dur);
+      mod.connect(mg);
+      mg.connect(car.frequency);
+      car.connect(out);
+      return car;
+    },
+  },
+  pizz: {
+    level: 0.9,
+    dur: 0.16,
+    attack: 0.002,
+    build(ctx, out, f, t) {
+      const dur = this.dur + 0.02;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(Math.min(f * 5, 8000), t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(f, 200), t + dur);
+      const main = startOsc(ctx, 'triangle', f, t, dur);
+      const over = startOsc(ctx, 'sawtooth', f, t, dur);
+      const og = ctx.createGain();
+      og.gain.value = 0.25;
+      main.connect(lp);
+      over.connect(og);
+      og.connect(lp);
+      lp.connect(out);
+      return main;
     },
   },
 };
@@ -452,6 +792,8 @@ export class Sound {
     this.streamDest = null;
     this.synth = sanitizeSynth(opts.synth);
     this.customDef = null;
+    /** Uploaded files by kind: `{ buffer, peak, follow }`. */
+    this.samples = {};
 
     this.out = ctx.createGain();
     this.panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
@@ -489,6 +831,112 @@ export class Sound {
     return this.voiceId === CUSTOM_VOICE;
   }
 
+  /* ---- files of your own ---- */
+
+  /**
+   * A file of your own stands in for the sound of `kind` (an operation or the
+   * finish). It is played instead of the voice, as loud as the loudest part
+   * of the file allows.
+   *
+   * @param {string} kind one of `SAMPLE_KINDS`
+   * @param {AudioBuffer} buffer the decoded file
+   * @param {{follow?: boolean}} [opts] `follow`: the pitch follows the value of the element
+   */
+  setSample(kind, buffer, opts = {}) {
+    if (!SAMPLE_KINDS.includes(kind) || !buffer || !(buffer.duration > 0)) return false;
+    this.samples[kind] = { buffer, peak: peakOf(buffer), follow: opts.follow !== false };
+    return true;
+  }
+
+  /** The file of `kind` is gone: the voice is used again. */
+  clearSample(kind) {
+    delete this.samples[kind];
+  }
+
+  /** Whether a file of your own stands in for `kind`. */
+  hasSample(kind) {
+    return !!this.samples[kind];
+  }
+
+  /** Whether the pitch of the uploaded files follows the value of the element. */
+  setSampleFollow(follow) {
+    for (const sample of Object.values(this.samples)) sample.follow = !!follow;
+  }
+
+  /** Seconds the sound of the finish needs: the jingle or the uploaded file. */
+  tailSeconds(count = 1) {
+    const sample = this.samples.finish;
+    const file = sample ? Math.min(sample.buffer.duration, SAMPLE_LIMITS.finishSeconds) : 0;
+    return Math.max(finishSeconds(this.synth, count), file);
+  }
+
+  /**
+   * Play an uploaded file.
+   * @param {string} kind what the file stands in for
+   * @param {number} level 0..1
+   * @param {number} [rate] playback rate (1 = as recorded)
+   * @param {number} [delay] seconds from now
+   */
+  playSample(kind, level, rate = 1, delay = 0) {
+    const sample = this.samples[kind];
+    if (!sample) return false;
+    const ctx = this.ctx;
+    const limit = kind === 'finish' ? SAMPLE_LIMITS.finishSeconds : SAMPLE_LIMITS.opSeconds;
+    if (!(sample.buffer.duration > 0) || !(rate > 0)) return false;
+    // the limit is on how long the sound lasts, whatever the pitch it is played at
+    const dur = Math.min(sample.buffer.duration / rate, limit);
+    const t = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = sample.buffer;
+    src.playbackRate.value = rate;
+    const env = ctx.createGain();
+    // a quiet file is brought up, a loud one is kept from clipping
+    const gain = Math.max(0.0001, level * (sample.peak > 0.01 ? Math.min(4, 0.9 / sample.peak) : 1));
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(gain, t + Math.min(0.004, dur * 0.2));
+    env.gain.setValueAtTime(gain, t + Math.max(0.005, dur - 0.04));
+    env.gain.linearRampToValueAtTime(0.0001, t + dur);
+    src.connect(env);
+    env.connect(this.out);
+    src.start(t);
+    src.stop(t + dur + 0.01);
+    this.active++;
+    this.notes++;
+    src.onended = () => {
+      this.active = Math.max(0, this.active - 1);
+      try {
+        env.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+    };
+    return true;
+  }
+
+  /** One operation with the uploaded file of its kind. */
+  sampleEvent(kind, values, i) {
+    const sample = this.samples[kind];
+    const n = values.length;
+    let level = BUILTIN_LEVEL[kind] || 0.5;
+    let rate = 1;
+    if (this.custom) {
+      // the settings of the custom voice still count: switch, loudness, pitch shift
+      const op = this.synth.ops[kind];
+      if (!op.on || op.vol <= 0) return false;
+      level = op.vol / 100;
+      rate = Math.pow(2, op.shift / 12);
+    }
+    // one octave down for the smallest value, one up for the largest
+    if (sample.follow && n > 1) rate *= Math.pow(2, (2 * (values[i] - 1)) / (n - 1) - 1);
+    return this.playSample(kind, level, rate);
+  }
+
+  /** Listen to the uploaded file of `kind`, whatever the sound switch says. */
+  previewSample(kind) {
+    if (this.ctx.state !== 'running') return false;
+    return this.playSample(kind, 0.8);
+  }
+
   /** @param {number} v 0..1 */
   setVolume(v) {
     this.volume = clamp(Number(v) || 0, 0, 1);
@@ -524,6 +972,12 @@ export class Sound {
     const n = values.length;
     if (!(i >= 0 && i < n)) return false;
     const two = j >= 0 && j < n && j !== i;
+    // a file of your own stands in for the sound of its kind of operation
+    const kind = OP_BY_EV[type];
+    if (kind && this.samples[kind]) {
+      this.lastNote = t;
+      return this.sampleEvent(kind, values, i);
+    }
     if (this.custom) return this.customEvent(type, values, i, j, two, t);
     switch (type) {
       case EV.COMPARE:
@@ -613,6 +1067,10 @@ export class Sound {
   /** The jingle, whatever the switch of the sound says (the Sound tab listens to it). */
   playFinish(place = 0, count = 1, allDone = true) {
     if (this.ctx.state !== 'running') return false;
+    if (this.samples.finish) {
+      // in a battle every finisher plays the file two semitones higher than the one before
+      return this.playSample('finish', 0.8, Math.pow(2, (Math.min(place, 6) * 2) / 12));
+    }
     if (this.synth.finish.on) return this.customFinish(place, count, allDone);
     const solo = count <= 1;
     if (solo) {

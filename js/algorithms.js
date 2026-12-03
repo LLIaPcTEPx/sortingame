@@ -1199,6 +1199,375 @@ function* tim(a) {
  */
 
 /** @type {Algorithm[]} */
+/* ------------------------------------------------------------------ */
+/* more fast sorts                                                     */
+/* ------------------------------------------------------------------ */
+
+/** Three-way quicksort: the elements equal to the pivot are final at once. */
+function* quick3(a) {
+  const n = a.n;
+  if (n < 2) return;
+  const stack = [[0, n - 1]];
+  while (stack.length) {
+    const [lo, hi] = stack.pop();
+    if (lo > hi) continue;
+    if (lo === hi) {
+      yield* a.mark(lo);
+      continue;
+    }
+    const mid = (lo + hi) >> 1;
+    if (yield* a.gt(lo, mid)) yield* a.swap(lo, mid);
+    if (yield* a.gt(mid, hi)) {
+      yield* a.swap(mid, hi);
+      if (yield* a.gt(lo, mid)) yield* a.swap(lo, mid);
+    }
+    const pivot = a.get(mid);
+    // [lo..lt-1] < pivot, [lt..gt] = pivot, [gt+1..hi] > pivot
+    let lt = lo;
+    let i = lo;
+    let gt = hi;
+    while (i <= gt) {
+      if (yield* a.ltv(i, pivot)) {
+        if (i !== lt) yield* a.swap(lt, i);
+        lt++;
+        i++;
+      } else if (yield* a.gtv(i, pivot)) {
+        yield* a.swap(i, gt);
+        gt--;
+      } else i++;
+    }
+    yield* a.markRange(lt, gt);
+    // Push the larger part first so the smaller one is handled next (shallow stack).
+    if (lt - 1 - lo > hi - (gt + 1)) {
+      stack.push([lo, lt - 1], [gt + 1, hi]);
+    } else {
+      stack.push([gt + 1, hi], [lo, lt - 1]);
+    }
+  }
+}
+
+/** Dual-pivot quicksort: two pivots split the array into three parts at once. */
+function* dualPivot(a) {
+  const n = a.n;
+  if (n < 2) return;
+  const stack = [[0, n - 1]];
+  while (stack.length) {
+    const [lo, hi] = stack.pop();
+    if (lo > hi) continue;
+    if (lo === hi) {
+      yield* a.mark(lo);
+      continue;
+    }
+    // the element a quarter of the way in becomes the first pivot, the last one the second
+    const third = lo + ((hi - lo) >> 2);
+    if (yield* a.gt(third, hi)) yield* a.swap(third, hi);
+    if (yield* a.gt(lo, third)) yield* a.swap(lo, third);
+    if (yield* a.gt(third, hi)) {
+      yield* a.swap(third, hi);
+      if (yield* a.gt(lo, third)) yield* a.swap(lo, third);
+    }
+    const p = a.get(lo);
+    const q = a.get(hi);
+    // [lo+1..lt-1] < p, [lt..gt] between the pivots, [gt+1..hi-1] > q
+    let lt = lo + 1;
+    let gt = hi - 1;
+    let i = lo + 1;
+    while (i <= gt) {
+      if (yield* a.ltv(i, p)) {
+        if (i !== lt) yield* a.swap(i, lt);
+        lt++;
+        i++;
+      } else if (yield* a.gtv(i, q)) {
+        while (i <= gt && (yield* a.gtv(i, q))) {
+          if (i !== gt) yield* a.swap(i, gt);
+          gt--;
+        }
+        if (i > gt) break;
+        if (yield* a.ltv(i, p)) {
+          if (i !== lt) yield* a.swap(i, lt);
+          lt++;
+        }
+        i++;
+      } else i++;
+    }
+    if (lt - 1 !== lo) yield* a.swap(lo, lt - 1);
+    if (gt + 1 !== hi) yield* a.swap(hi, gt + 1);
+    yield* a.mark(lt - 1);
+    yield* a.mark(gt + 1);
+    stack.push([lo, lt - 2], [lt, gt], [gt + 2, hi]);
+  }
+}
+
+/** Bottom-up merge sort: short runs first, then merge them two at a time. */
+function* bottomUp(a) {
+  const n = a.n;
+  if (n < 2) return;
+  const RUN = 8;
+  for (let lo = 0; lo < n; lo += RUN) yield* insertionRange(a, lo, Math.min(n - 1, lo + RUN - 1));
+  for (let width = RUN; width < n; width *= 2) {
+    for (let lo = 0; lo + width < n; lo += 2 * width) {
+      yield* mergeAdjacent(a, lo, lo + width - 1, Math.min(n - 1, lo + 2 * width - 1));
+    }
+  }
+}
+
+/** Natural merge sort: the array already consists of sorted runs, they only need merging. */
+function* natural(a) {
+  const n = a.n;
+  if (n < 2) return;
+  let runs = [];
+  for (let start = 0; start < n; ) {
+    let end = start;
+    while (end + 1 < n && (yield* a.le(end, end + 1))) end++;
+    runs.push([start, end]);
+    start = end + 1;
+  }
+  while (runs.length > 1) {
+    const next = [];
+    for (let i = 0; i < runs.length; i += 2) {
+      if (i + 1 === runs.length) {
+        next.push(runs[i]);
+        break;
+      }
+      const [lo, mid] = runs[i];
+      const hi = runs[i + 1][1];
+      yield* mergeAdjacent(a, lo, mid, hi);
+      next.push([lo, hi]);
+    }
+    runs = next;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* more gap-based and network sorts                                    */
+/* ------------------------------------------------------------------ */
+
+/** Ciura's gap sequence, the one that works best in practice. */
+const CIURA = [1, 4, 10, 23, 57, 132, 301, 701, 1750, 4536, 11848, 30960, 80701, 210590, 549150, 1433907, 3739877];
+
+function* ciura(a) {
+  const n = a.n;
+  let g = 0;
+  while (g + 1 < CIURA.length && CIURA[g + 1] < n) g++;
+  for (; g >= 0; g--) {
+    const gap = CIURA[g];
+    for (let i = gap; i < n; i++) {
+      let j = i;
+      while (j >= gap && (yield* a.gt(j - gap, j))) {
+        yield* a.swap(j - gap, j);
+        j -= gap;
+      }
+    }
+  }
+}
+
+/**
+ * Shell sort with Pratt's gaps: every number of the form 2^p · 3^q below n,
+ * from the largest to the smallest. It is the gap sequence that makes Shell
+ * sort run in n log² n in the worst case.
+ */
+function* pratt(a) {
+  const n = a.n;
+  if (n < 2) return;
+  const gaps = [];
+  for (let p = 1; p < n; p *= 2) {
+    for (let q = p; q < n; q *= 3) gaps.push(q);
+  }
+  gaps.sort((x, y) => y - x);
+  for (const gap of gaps) {
+    for (let i = gap; i < n; i++) {
+      let j = i;
+      while (j >= gap && (yield* a.gt(j - gap, j))) {
+        yield* a.swap(j - gap, j);
+        j -= gap;
+      }
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* more simple sorts                                                   */
+/* ------------------------------------------------------------------ */
+
+function* binaryInsertion(a) {
+  yield* binaryInsertionRange(a, 0, a.n - 1);
+}
+
+/**
+ * Bingo sort: a selection sort for arrays with many repeated values. All
+ * copies of the current smallest value are put in place in one pass.
+ */
+function* bingo(a) {
+  const n = a.n;
+  if (n < 2) return;
+  let bingo = Infinity;
+  let max = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const v = yield* a.read(i);
+    if (v < bingo) bingo = v;
+    if (v > max) max = v;
+  }
+  let next = max;
+  let start = 0;
+  let i = 0;
+  while (start < n) {
+    for (; i < n; i++) {
+      if (!(yield* a.ltv(i, bingo)) && !(yield* a.gtv(i, bingo))) {
+        // another copy of the current value
+        if (i !== start) yield* a.swap(i, start);
+        start++;
+        if (start === n) break;
+      } else if (yield* a.ltv(i, next)) next = a.get(i);
+    }
+    if (start === n) break;
+    // the whole rest has been seen: the smallest value left is the next one to place
+    bingo = next;
+    next = max;
+    i = start;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* more non-comparison sorts                                           */
+/* ------------------------------------------------------------------ */
+
+/** Pigeonhole sort: one hole per value, then walk along the holes. */
+function* pigeonhole(a) {
+  const n = a.n;
+  if (n < 2) return;
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const v = yield* a.read(i);
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  const holes = Array.from({ length: max - min + 1 }, () => []);
+  for (let i = 0; i < n; i++) {
+    const v = yield* a.read(i);
+    holes[v - min].push(v);
+    a.writes++;
+  }
+  let k = 0;
+  for (const hole of holes) {
+    for (const v of hole) yield* a.set(k++, v);
+  }
+}
+
+function* msdRadixRec(a, lo, hi, exp) {
+  if (lo >= hi) return;
+  if (exp === 0) {
+    // every digit is the same: the values are equal
+    yield* a.markRange(lo, hi);
+    return;
+  }
+  const buf = a.v.slice(lo, hi + 1);
+  a.reads += hi - lo + 1;
+  const count = new Int32Array(11);
+  for (const v of buf) count[Math.floor(v / exp) % 10 + 1]++;
+  for (let d = 1; d <= 10; d++) count[d] += count[d - 1];
+  // count[d] is where bucket d starts, count[d + 1] where it ends
+  const starts = Array.from(count.subarray(0, 10));
+  const out = new Array(buf.length);
+  for (const v of buf) out[starts[Math.floor(v / exp) % 10]++] = v;
+  for (let i = 0; i < out.length; i++) yield* a.set(lo + i, out[i]);
+  for (let d = 0; d < 10; d++) {
+    if (count[d + 1] - count[d] > 1) yield* msdRadixRec(a, lo + count[d], lo + count[d + 1] - 1, Math.floor(exp / 10));
+  }
+}
+
+/** Radix sort from the most significant digit: buckets first, then each bucket on its own. */
+function* msdradix(a) {
+  const n = a.n;
+  if (n < 2) return;
+  let max = 0;
+  for (let i = 0; i < n; i++) {
+    const v = yield* a.read(i);
+    if (v > max) max = v;
+  }
+  let exp = 1;
+  while (exp * 10 <= max) exp *= 10;
+  yield* msdRadixRec(a, 0, n - 1, exp);
+}
+
+/* ------------------------------------------------------------------ */
+/* more joke sorts                                                     */
+/* ------------------------------------------------------------------ */
+
+/** Bozo sort: swap two random elements until the array happens to be sorted. */
+function* bozo(a, rnd = Math.random) {
+  const n = a.n;
+  if (n < 2) return;
+  while (!(yield* isSorted(a))) {
+    const i = Math.floor(rnd() * n);
+    const j = Math.floor(rnd() * n);
+    if (i !== j) yield* a.swap(i, j);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* more original variants                                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Shear sort: lay the array out as a square, sort the rows in snake order,
+ * sort the columns, and repeat until a pass over the rows changes nothing.
+ */
+function* shear(a) {
+  const n = a.n;
+  if (n < 2) return;
+  const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+  const rows = Math.ceil(n / cols);
+  const last = (rows - 1) * cols;
+  const rest = n - last;
+  // In snake order an odd row runs right to left, so the gaps of a short last row are on its left.
+  const shift = (rows - 1) % 2 === 1 ? cols - rest : 0;
+  // Sort the rows; with `snake`, even rows grow to the right and odd rows to the left.
+  // Tells whether anything moved.
+  const sortRows = function* (snake) {
+    let dirty = false;
+    for (let r = 0; r < rows; r++) {
+      const lo = r * cols;
+      const hi = Math.min(n, lo + cols) - 1;
+      const up = !snake || r % 2 === 0;
+      for (let i = lo + 1; i <= hi; i++) {
+        let j = i;
+        while (j > lo && (up ? yield* a.gt(j - 1, j) : yield* a.lt(j - 1, j))) {
+          yield* a.swap(j - 1, j);
+          j--;
+          dirty = true;
+        }
+      }
+    }
+    return dirty;
+  };
+  // An array that is already sorted is sorted in snake order too: nothing to do.
+  if (yield* isSorted(a)) return;
+  yield* sortRows(true);
+  // After the columns are sorted, rows that stay as they are mean the array is sorted in snake order.
+  for (let round = 0; round < 64; round++) {
+    for (let c = 0; c < cols; c++) {
+      // the cells of this column, from the top row to the bottom one
+      const cells = [];
+      for (let r = 0; r < rows - 1; r++) cells.push(r * cols + c);
+      const q = c - shift;
+      if (q >= 0 && q < rest) cells.push(last + q);
+      for (let k = 1; k < cells.length; k++) {
+        let j = k;
+        while (j > 0 && (yield* a.gt(cells[j - 1], cells[j]))) {
+          yield* a.swap(cells[j - 1], cells[j]);
+          j--;
+        }
+      }
+    }
+    if (!(yield* sortRows(true))) break;
+  }
+  // In snake order the values rise row by row; every row the usual way round finishes the sort.
+  yield* sortRows(false);
+  // Safety net for sizes the rounds above do not converge on.
+  if (!(yield* isSorted(a))) yield* insertionRange(a, 0, n - 1);
+}
+
 export const ALGORITHMS = [
   // ---- fast ----
   {
@@ -1274,6 +1643,38 @@ export const ALGORITHMS = [
     },
   },
 
+  {
+    id: 'quick3', cat: 'fast', complexity: 'n log n', fn: quick3,
+    name: { ru: 'Быстрая 3-way', en: 'Quick 3-way' },
+    desc: {
+      ru: 'Быстрая сортировка, которая делит массив на три части: меньше опорного, равные ему и больше. Равные сразу считаются готовыми.',
+      en: 'A quicksort that splits the array in three: below the pivot, equal to it and above. The equal ones are final at once.',
+    },
+  },
+  {
+    id: 'dualpivot', cat: 'fast', complexity: 'n log n', fn: dualPivot,
+    name: { ru: 'Двухопорная', en: 'Dual-pivot' },
+    desc: {
+      ru: 'Быстрая сортировка с двумя опорными элементами: за один проход массив делится на три части.',
+      en: 'A quicksort with two pivots: one pass splits the array into three parts.',
+    },
+  },
+  {
+    id: 'bottomup', cat: 'fast', complexity: 'n log n', fn: bottomUp,
+    name: { ru: 'Слиянием снизу', en: 'Bottom-up merge' },
+    desc: {
+      ru: 'Сначала сортирует вставками короткие куски, затем сливает их попарно, каждый раз удваивая длину.',
+      en: 'Sorts short chunks with insertion first, then merges them two at a time, doubling the length each round.',
+    },
+  },
+  {
+    id: 'natural', cat: 'fast', complexity: 'n log n', fn: natural,
+    name: { ru: 'Естественное слияние', en: 'Natural merge' },
+    desc: {
+      ru: 'Находит уже отсортированные серии и сливает только их: отсортированный массив не трогает вовсе.',
+      en: 'Finds the runs that are already sorted and merges only those: a sorted array is left untouched.',
+    },
+  },
   // ---- gap-based and network sorts ----
   {
     id: 'shell', cat: 'gap', complexity: 'n^1.5', fn: shell,
@@ -1308,6 +1709,22 @@ export const ALGORITHMS = [
     },
   },
 
+  {
+    id: 'ciura', cat: 'gap', complexity: 'n^1.25', fn: ciura,
+    name: { ru: 'Шелла — Циура', en: 'Shell — Ciura' },
+    desc: {
+      ru: 'Сортировка Шелла с последовательностью шагов Циуры (1, 4, 10, 23, 57, 132…): на практике самая быстрая из «шаговых».',
+      en: 'Shell sort with Ciura’s gap sequence (1, 4, 10, 23, 57, 132…): the fastest of the gap sorts in practice.',
+    },
+  },
+  {
+    id: 'pratt', cat: 'gap', complexity: 'n log² n', fn: pratt,
+    name: { ru: 'Шелла — Пратт', en: 'Shell — Pratt' },
+    desc: {
+      ru: 'Сортировка Шелла с шагами Пратта: все числа вида 2^p · 3^q, от большего к меньшему. В худшем случае работает за n log² n.',
+      en: 'Shell sort with Pratt’s gaps: every number of the form 2^p · 3^q, largest first. It runs in n log² n in the worst case.',
+    },
+  },
   // ---- slow and simple ----
   {
     id: 'insertion', cat: 'simple', complexity: 'n²', fn: insertion,
@@ -1398,6 +1815,22 @@ export const ALGORITHMS = [
     },
   },
 
+  {
+    id: 'binaryinsertion', cat: 'simple', complexity: 'n²', fn: binaryInsertion,
+    name: { ru: 'Бинарная вставка', en: 'Binary insertion' },
+    desc: {
+      ru: 'Сортировка вставками, которая ищет место для элемента бинарным поиском, а затем сдвигает его туда.',
+      en: 'Insertion sort that looks for the place of an element with a binary search, then shifts it there.',
+    },
+  },
+  {
+    id: 'bingo', cat: 'simple', complexity: 'n²', fn: bingo,
+    name: { ru: 'Бинго', en: 'Bingo' },
+    desc: {
+      ru: 'Сортировка выбором для массивов с повторами: все копии текущего наименьшего значения ставятся на место за один проход.',
+      en: 'A selection sort for arrays with repeats: every copy of the current smallest value is put in place in one pass.',
+    },
+  },
   // ---- no comparing ----
   {
     id: 'radix', cat: 'nocompare', complexity: 'n·k', fn: radix,
@@ -1440,6 +1873,22 @@ export const ALGORITHMS = [
     },
   },
 
+  {
+    id: 'pigeonhole', cat: 'nocompare', complexity: 'n + k', fn: pigeonhole,
+    name: { ru: 'Голубятня', en: 'Pigeonhole' },
+    desc: {
+      ru: 'Для каждого значения заводит отдельную «ячейку», раскладывает элементы по ячейкам и выписывает их по порядку.',
+      en: 'Gives every value a hole of its own, drops the elements into the holes and writes them out in order.',
+    },
+  },
+  {
+    id: 'msdradix', cat: 'nocompare', complexity: 'n·k', fn: msdradix,
+    name: { ru: 'Поразрядная MSD', en: 'MSD radix' },
+    desc: {
+      ru: 'Поразрядная сортировка со старшего разряда: раскладывает по корзинам, затем каждую корзину сортирует отдельно.',
+      en: 'Radix sort from the most significant digit: distributes into buckets, then sorts each bucket on its own.',
+    },
+  },
   // ---- just for fun ----
   {
     id: 'bogo', cat: 'fun', complexity: 'n·n!', fn: bogo, random: true, cap: 8,
@@ -1490,6 +1939,14 @@ export const ALGORITHMS = [
     },
   },
 
+  {
+    id: 'bozo', cat: 'fun', complexity: 'n·n!', fn: bozo, random: true, cap: 7,
+    name: { ru: 'Бозо', en: 'Bozo' },
+    desc: {
+      ru: 'Меняет местами два случайных элемента, пока массив случайно не окажется отсортированным.',
+      en: 'Swaps two random elements until the array happens to be sorted.',
+    },
+  },
   // ---- original variants ----
   {
     id: 'zigzag', cat: 'own', complexity: 'n²/2^p', fn: zigzag,
@@ -1513,6 +1970,14 @@ export const ALGORITHMS = [
     desc: {
       ru: 'Случайные соседние пары «мерцают»: сравниваются и меняются местами, пока массив не станет отсортированным.',
       en: 'Random neighbouring pairs twinkle: they compare and swap until the array is sorted.',
+    },
+  },
+  {
+    id: 'shear', cat: 'own', complexity: 'n log² n', fn: shear,
+    name: { ru: 'Змейка', en: 'Shear' },
+    desc: {
+      ru: 'Раскладывает массив в квадрат: сортирует строки «змейкой», затем столбцы, и повторяет, пока что-то меняется.',
+      en: 'Lays the array out as a square: sorts the rows in snake order, then the columns, and repeats while anything moves.',
     },
   },
 ];

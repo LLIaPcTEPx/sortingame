@@ -39,7 +39,10 @@ import {
   sanitizeSynth,
   noteName,
   finishSeconds,
+  SYNTH_PRESETS,
+  presetSynth,
 } from './sound.js';
+import { SAMPLE_KINDS, SAMPLE_LIMITS, getSampleStore, openSampleStore } from './samples.js';
 import {
   Renderer,
   BACKGROUNDS,
@@ -54,6 +57,7 @@ import {
   CPU_CANVAS,
 } from './renderer.js';
 import { makeT, initialLang, orderName, localName } from './i18n.js';
+import { placeClass, placeColor, placeKey } from './places.js';
 import { LIMITS, DURATIONS, MAX_RACERS, toQuery, loadState, saveState, pickRacer, nextRival } from './state.js';
 import {
   VideoRecorder,
@@ -106,15 +110,28 @@ const ICONS = {
   play: svg('<path d="M8 5.5v13l11-6.5z" fill="currentColor"/>'),
   pause: svg('<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/>'),
   close: svg('<path d="M5 5l14 14M19 5 5 19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>'),
-  trophy: svg(
-    '<path d="M7 4h10v4a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 3M17 6h3a3 3 0 0 1-3 3M12 13v4M8.5 20h7M9.5 17h5v3h-5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>',
-  ),
   soundOn: svg(
     '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   ),
   soundOff: svg(
     '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   ),
+};
+
+/** Icon of a curve: a polyline through 96 points of `fn(t)`, `t` in [0, turns · 2π]. */
+function curveIcon(fn, rx = 8.5, ry = rx, turns = 1, cx = 12, cy = 12) {
+  const pts = [];
+  for (let k = 0; k <= 96; k++) {
+    const [x, y] = fn((k / 96) * Math.PI * 2 * turns);
+    pts.push(`${(cx + x * rx).toFixed(2)} ${(cy + y * ry).toFixed(2)}`);
+  }
+  return `<path d="M${pts.join('L')}" ${STROKE}/>`;
+}
+
+/** The same curve with the sign of its y flipped. */
+const flipped = (fn) => (t) => {
+  const [x, y] = fn(t);
+  return [x, -y];
 };
 
 function spiralPath() {
@@ -207,6 +224,56 @@ const SHAPE_ICONS = {
       `<path d="M12 4.8L7.4 11.8M12 4.8l4.6 7M7.4 11.8 4.8 19M7.4 11.8l2.4 7.2M16.6 11.8l-2.4 7.2M16.6 11.8 19.2 19" fill="none" stroke="currentColor" stroke-width="1" opacity=".55"/>`,
   ),
   hex: svg(hexIcon()),
+  star: svg(
+    `<path d="M${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+      .map((k) => {
+        const a = -Math.PI / 2 + (k * Math.PI) / 5;
+        const r = k % 2 ? 3.9 : 9;
+        return `${(12 + r * Math.cos(a)).toFixed(2)} ${(12.4 + r * Math.sin(a)).toFixed(2)}`;
+      })
+      .join('L')}Z" ${STROKE}/>`,
+  ),
+  infinity: svg(
+    curveIcon((t) => {
+      const d = 1 + Math.sin(t) ** 2;
+      return [Math.cos(t) / d, (Math.sin(t) * Math.cos(t)) / d];
+    }, 9, 15),
+  ),
+  butterfly: svg(
+    curveIcon((t) => {
+      const r = Math.exp(Math.cos(t)) - 2 * Math.cos(4 * t);
+      return [r * Math.sin(t), -r * Math.cos(t)];
+    }, 2.3, 2.3),
+  ),
+  lissajous: svg(curveIcon((t) => [Math.cos(3 * t), Math.sin(2 * t)])),
+  snowflake: svg(
+    '<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".6"/>' +
+      dots([[12, 12], [12, 5], [12, 19], [6.6, 9], [17.4, 15], [17.4, 9], [6.6, 15]], 1.7),
+  ),
+  donut: svg('<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="4.4" stroke-dasharray="9.3 1.7"/>'),
+  wave: svg(curveIcon((t) => [(t / (Math.PI * 2)) * 2 - 1, -Math.sin(1.5 * t)], 9, 5)),
+  helix: svg(
+    curveIcon((t) => [(t / (Math.PI * 2)) * 2 - 1, Math.cos(1.5 * t)], 9, 6) +
+      curveIcon(flipped((t) => [(t / (Math.PI * 2)) * 2 - 1, Math.cos(1.5 * t)]), 9, 6),
+  ),
+  hilbert: svg('<path d="M4.5 4.5H9.5V9.5H4.5V19.5H9.5V14.5H14.5V19.5H19.5V9.5H14.5V4.5H19.5" ' + STROKE + '/>'),
+  hourglass: svg(
+    dots(
+      [
+        [5, 5],
+        [9.5, 5],
+        [14.5, 5],
+        [19, 5],
+        [9.5, 12],
+        [14.5, 12],
+        [5, 19],
+        [9.5, 19],
+        [14.5, 19],
+        [19, 19],
+      ],
+      1.6,
+    ),
+  ),
 };
 
 /** Icon of a five-pointed star. */
@@ -525,6 +592,16 @@ const renderQuickCounts = () =>
   chipList($('#quick-counts'), QUICK_COUNTS.map((n) => [n, String(n)]), S.n, 'n');
 const renderVoices = () =>
   chipList($('#voices'), VOICES.map((v) => [v.id, localName(v, lang)]), S.voice, 'voice');
+/** The preset whose settings the editor holds right now, if any. */
+const currentPreset = () =>
+  SYNTH_PRESETS.find((p) => JSON.stringify(presetSynth(p.id)) === JSON.stringify(S.synth))?.id ?? null;
+const renderPresets = () =>
+  chipList(
+    $('#synth-presets'),
+    SYNTH_PRESETS.map((p) => [p.id, localName(p, lang)]),
+    currentPreset(),
+    'preset',
+  );
 const renderDurations = () =>
   chipList(
     $('#durations'),
@@ -638,11 +715,8 @@ function buildRacers() {
     fillAlgorithmSelect(select, id, ids.filter((_, i) => i !== index));
     select.addEventListener('change', () => chooseRacer(index, select.value));
     const complexity = el('span', { className: 'badge' }, [getAlgorithm(id).complexity]);
-    const winText = el('span', {}, [t('winner')]);
-    const win = el('span', { className: 'racer-win', hidden: true }, [
-      el('span', { className: 'ico', html: ICONS.trophy }),
-      winText,
-    ]);
+    // under the name of the method: the place it took, once it has finished
+    const place = el('div', { className: 'racer-place', role: 'status' });
     const remove = el('button', {
       type: 'button',
       className: 'racer-remove',
@@ -658,8 +732,8 @@ function buildRacers() {
         el('span', { className: 'racer-num' }, [String(index + 1)]),
         select,
         complexity,
-        win,
         remove,
+        place,
       ]),
       box,
       stats,
@@ -678,8 +752,8 @@ function buildRacers() {
       winner: false,
       select,
       complexity,
-      win,
-      winText,
+      placeEl: place,
+      place: 0,
       remove,
       stats,
       statsEls: makeStatEls(stats, RACER_STAT_KEYS),
@@ -693,7 +767,7 @@ function relabelRacers() {
   const ids = racerIds();
   for (const r of racers) {
     fillAlgorithmSelect(r.select, r.algId, ids.filter((_, i) => i !== r.index));
-    r.winText.textContent = t('winner');
+    if (r.place) showPlace(r);
     r.remove.title = t('removeRival');
     r.remove.setAttribute('aria-label', t('removeRival'));
     r.select.setAttribute('aria-label', t('racerAlgorithm'));
@@ -719,8 +793,10 @@ function resetRuns() {
     r.hiMask = new Uint8Array(n);
     r.finishedAt = 0;
     r.winner = false;
+    r.place = 0;
     r.el.classList.remove('won');
-    r.win.hidden = true;
+    r.placeEl.textContent = '';
+    r.placeEl.className = 'racer-place';
     r.select.value = r.algId;
     r.complexity.textContent = r.run.alg.complexity;
   }
@@ -851,13 +927,22 @@ function stepRun(r, count, budgetMs) {
   return done;
 }
 
+/** The place a finished racer took, written under the name of its method. */
+function showPlace(r) {
+  r.placeEl.textContent = t(placeKey(r.place), { n: r.place });
+  r.placeEl.className = `racer-place ${placeClass(r.place)}`;
+}
+
 function finishRacer(r, now) {
   r.finishedAt = now;
   const place = racers.filter((x) => x.finishedAt).length - 1;
-  if (racers.length > 1 && !racers.some((x) => x.winner)) {
-    r.winner = true;
-    r.el.classList.add('won');
-    r.win.hidden = false;
+  if (racers.length > 1) {
+    r.place = place + 1;
+    showPlace(r);
+    if (!racers.some((x) => x.winner)) {
+      r.winner = true;
+      r.el.classList.add('won');
+    }
   }
   // the jingle: in a battle every racer plays the next note as it finishes
   if (soundRunning()) sound.complete(place, racers.length, place === racers.length - 1);
@@ -1073,7 +1158,44 @@ function ensureAudio() {
   sound.setVoice(S.voice);
   sound.setVolume(S.volume / 100);
   audio.onstatechange = updateSoundButton;
+  applySamples();
   return true;
+}
+
+/** Decode the uploaded files (once) and hand them to the mixer. */
+function applySamples() {
+  if (!sound || !audio) return;
+  for (const kind of SAMPLE_KINDS) {
+    const rec = sampleRecords[kind];
+    if (!rec || rec.buffer || rec.decoding) continue;
+    rec.decoding = true;
+    decodeAudio(rec.bytes.slice(0)).then(
+      (buffer) => {
+        rec.decoding = false;
+        if (sampleRecords[kind] !== rec) return;
+        rec.buffer = buffer;
+        rec.duration = buffer.duration;
+        sound.setSample(kind, buffer, { follow: rec.follow });
+        renderSamples();
+      },
+      () => {
+        // a file the browser cannot play is of no use: forget it
+        if (sampleRecords[kind] === rec) {
+          delete sampleRecords[kind];
+          if (sampleStore) sampleStore.remove(kind).catch(() => {});
+          renderSamples();
+        }
+      },
+    );
+  }
+}
+
+/** `decodeAudioData` with both the promise and the callback form. */
+function decodeAudio(bytes) {
+  return new Promise((resolve, reject) => {
+    const p = audio.decodeAudioData(bytes, resolve, reject);
+    if (p && typeof p.then === 'function') p.then(resolve, reject);
+  });
 }
 
 function soundRunning() {
@@ -1113,8 +1235,9 @@ async function previewSound(kind) {
     /* the browser wants a user gesture first */
   }
   updateSoundButton();
-  const ok = kind === 'finish' ? sound.previewFinish() : sound.previewOps();
-  if (!ok) toast(t('soundUnsupported'));
+  // 'ops' and 'finish' are the editor's own sounds, anything else is an uploaded file
+  const ok = kind === 'finish' ? sound.previewFinish() : kind === 'ops' ? sound.previewOps() : sound.previewSample(kind);
+  if (!ok) toast(sound.hasSample(kind) ? t('soundUnsupported') : t('sampleNone'));
 }
 
 function resumeAudio() {
@@ -1269,6 +1392,158 @@ function renderSynth() {
 }
 
 /* ------------------------------------------------------------------ */
+/* files of your own                                                   */
+/* ------------------------------------------------------------------ */
+
+/** Uploaded files by kind: `{ name, type, size, duration, bytes, follow, buffer? }`. */
+const sampleRecords = {};
+let sampleStore = null;
+
+const sampleLabel = (kind) => (kind === 'finish' ? t('synthFinish') : t(`op_${kind}`));
+
+/** A row for every kind of sound: the file that is loaded, or a button to load one. */
+function renderSamples() {
+  const root = $('#samples');
+  if (!root) return;
+  root.textContent = '';
+  for (const kind of SAMPLE_KINDS) {
+    const rec = sampleRecords[kind];
+    const name = sampleLabel(kind);
+    const info = rec ? `${rec.name} · ${rec.duration.toFixed(1)} s` : t('sampleNone');
+    root.append(
+      el('div', { className: `sample-row${rec ? ' on' : ''}`, dataset: { kind } }, [
+        el('span', { className: 'sample-info' }, [
+          el('span', { className: 'sample-name' }, [name]),
+          el('span', { className: 'sample-file', title: info }, [info]),
+        ]),
+        el('label', { className: 'btn small file-btn' }, [
+          t('sampleChoose'),
+          el('input', { type: 'file', accept: 'audio/*', hidden: true, dataset: { sampleFile: kind } }),
+        ]),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn small',
+            title: t('samplePlay'),
+            'aria-label': `${name}: ${t('samplePlay')}`,
+            disabled: !rec,
+            dataset: { samplePlay: kind },
+          },
+          ['▶'],
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn small',
+            title: t('sampleRemove'),
+            'aria-label': `${name}: ${t('sampleRemove')}`,
+            disabled: !rec,
+            dataset: { sampleClear: kind },
+          },
+          ['✕'],
+        ),
+      ]),
+    );
+  }
+}
+
+/** Read the files that were uploaded earlier and keep them ready. */
+async function initSamples() {
+  const handle = getSampleStore();
+  await handle.promise;
+  sampleStore = handle.store || (await openSampleStore(null));
+  try {
+    for (const rec of await sampleStore.list()) sampleRecords[rec.kind] = rec;
+  } catch {
+    // the database can be there but unusable (a private window): keep the files in memory
+    sampleStore = await openSampleStore(null);
+  }
+  const first = SAMPLE_KINDS.map((kind) => sampleRecords[kind]).find(Boolean);
+  if (first) $('#sample-follow').checked = first.follow;
+  $('#samples-note').hidden = sampleStore.persistent;
+  renderSamples();
+  applySamples();
+}
+
+/** Load a file for one kind of sound. */
+async function loadSampleFile(kind, file) {
+  if (!SAMPLE_KINDS.includes(kind) || !file) return;
+  if (file.size > SAMPLE_LIMITS.maxBytes) {
+    toast(t('sampleTooBig', { mb: Math.round(SAMPLE_LIMITS.maxBytes / 1048576) }));
+    return;
+  }
+  if (!ensureAudio()) {
+    toast(t('soundUnsupported'));
+    return;
+  }
+  try {
+    await audio.resume();
+  } catch {
+    /* the browser wants a user gesture first */
+  }
+  updateSoundButton();
+  let bytes;
+  let buffer;
+  try {
+    bytes = await file.arrayBuffer();
+    buffer = await decodeAudio(bytes.slice(0));
+  } catch {
+    toast(t('sampleError'));
+    return;
+  }
+  const record = {
+    kind,
+    name: file.name,
+    type: file.type,
+    size: file.size,
+    duration: buffer.duration,
+    bytes,
+    follow: $('#sample-follow').checked,
+  };
+  sampleRecords[kind] = record;
+  sound.setSample(kind, buffer, { follow: record.follow });
+  if (sampleStore) {
+    try {
+      await sampleStore.put(kind, record);
+    } catch {
+      $('#samples-note').hidden = false;
+    }
+  }
+  renderSamples();
+  toast(t('sampleLoaded', { name: file.name }));
+}
+
+/** Forget the file of one kind of sound. */
+async function removeSample(kind) {
+  const rec = sampleRecords[kind];
+  if (!rec) return;
+  delete sampleRecords[kind];
+  if (sound) sound.clearSample(kind);
+  if (sampleStore) {
+    try {
+      await sampleStore.remove(kind);
+    } catch {
+      /* it is gone from the mixer either way */
+    }
+  }
+  renderSamples();
+  toast(t('sampleRemoved'));
+}
+
+/** Whether the pitch of the uploaded files follows the value of the element. */
+function setSampleFollow(follow) {
+  for (const kind of SAMPLE_KINDS) {
+    const rec = sampleRecords[kind];
+    if (!rec) continue;
+    rec.follow = follow;
+    if (sampleStore) sampleStore.put(kind, rec).catch(() => {});
+  }
+  if (sound) sound.setSampleFollow(follow);
+}
+
+/* ------------------------------------------------------------------ */
 /* photo puzzle                                                        */
 /* ------------------------------------------------------------------ */
 
@@ -1383,7 +1658,19 @@ function drawVideoCaption(ctx, v, run, k, region, bg) {
   if (region.title) {
     ctx.globalAlpha = 0.95;
     ctx.font = `700 ${region.titleSize}px ${FONT}`;
-    ctx.fillText(`${k + 1}. ${localName(run.alg, lang)}`, x, top, w);
+    // a racer that has finished is named in the colour of its place
+    const place = v.order.indexOf(k) + 1;
+    const name = `${k + 1}. ${localName(run.alg, lang)}`;
+    ctx.fillStyle = place ? placeColor(place) : bg.fg;
+    ctx.fillText(name, x, top, w);
+    if (place && typeof ctx.measureText === 'function') {
+      // the place follows the name when there is room for it
+      const label = t(placeKey(place), { n: place });
+      const nameW = ctx.measureText(name).width;
+      const gap = region.titleSize * 0.6;
+      if (nameW + gap + ctx.measureText(label).width <= w) ctx.fillText(label, x + nameW + gap, top);
+    }
+    ctx.fillStyle = bg.fg;
     top += region.titleH;
   }
   const colW = w / cols;
@@ -1496,7 +1783,10 @@ function measureRuns() {
 
 /** Seconds a video keeps running after the last sort: enough for the jingle to ring out. */
 function finishTail(count) {
-  return Math.max(FINISH_TAIL, finishSeconds(S.synth, count));
+  // an uploaded sound of the finish is waited for as well
+  const file = sampleRecords.finish;
+  const seconds = file && file.duration ? Math.min(file.duration, SAMPLE_LIMITS.finishSeconds) : 0;
+  return Math.max(FINISH_TAIL, finishSeconds(S.synth, count), seconds);
 }
 
 /** Operations per second that make the slowest racer fill the length of the video. */
@@ -1748,7 +2038,9 @@ function applyLang() {
   renderOrders();
   renderQuickCounts();
   renderVoices();
+  renderPresets();
   renderSynth();
+  renderSamples();
   renderDurations();
   relabelRacers();
   renderDuel();
@@ -2008,6 +2300,37 @@ function bind() {
     $('#synth-finish-on').checked = true;
     renderJingle();
   });
+  // a ready-made set of settings for the editor
+  $('#synth-presets').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-preset]');
+    if (!button) return;
+    const synth = presetSynth(button.dataset.preset);
+    if (!synth) return;
+    S.synth = synth;
+    if (sound) sound.setSynth(S.synth);
+    renderSynth();
+    renderPresets();
+    useCustomVoice();
+    save();
+  });
+  // files of your own: load, listen to, remove
+  $('#samples').addEventListener('change', (e) => {
+    const input = e.target.closest('[data-sample-file]');
+    if (!input) return;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (file) loadSampleFile(input.dataset.sampleFile, file);
+  });
+  $('#samples').addEventListener('click', (e) => {
+    const play = e.target.closest('[data-sample-play]');
+    if (play) {
+      previewSound(play.dataset.samplePlay);
+      return;
+    }
+    const clear = e.target.closest('[data-sample-clear]');
+    if (clear) removeSample(clear.dataset.sampleClear);
+  });
+  $('#sample-follow').addEventListener('change', (e) => setSampleFollow(e.target.checked));
   $('#btn-synth-ops').addEventListener('click', () => previewSound('ops'));
   $('#btn-synth-finish').addEventListener('click', () => previewSound('finish'));
   $('#btn-synth-reset').addEventListener('click', () => {
@@ -2099,6 +2422,7 @@ function init() {
   buildRacers();
   bind();
   if (S.sound) setSound(true);
+  initSamples();
   requestAnimationFrame(frame);
 }
 

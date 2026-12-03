@@ -38,7 +38,7 @@ function allFinite(value, path = 'geom') {
   }
 }
 
-test('fifteen shapes with names in both languages', () => {
+test('twenty-five shapes with names in both languages', () => {
   assert.deepEqual(
     SHAPES.map((s) => s.id),
     [
@@ -57,8 +57,20 @@ test('fifteen shapes with names in both languages', () => {
       'heart',
       'tree',
       'hex',
+      'star',
+      'infinity',
+      'butterfly',
+      'lissajous',
+      'snowflake',
+      'donut',
+      'wave',
+      'helix',
+      'hilbert',
+      'hourglass',
     ],
   );
+  assert.equal(new Set(SHAPES.map((s) => s.id)).size, SHAPES.length, 'every id is unique');
+  assert.equal(new Set(SHAPES.map((s) => s.name.en)).size, SHAPES.length, 'every name is unique');
   for (const s of SHAPES) {
     assert.ok(s.name.ru && s.name.en, `${s.id} is translated`);
     assert.equal(typeof s.draw, 'function');
@@ -584,3 +596,298 @@ test('hex packs regular hexagons in shifted rows', () => {
 });
 
 const { bars, scatter, tiles, wheel, pyramid, diagonal, spectrum, rose, tree, hex } = SHAPE_BY_ID;
+
+const { star, infinity, butterfly, lissajous, snowflake, donut, wave, helix, hilbert, hourglass } = SHAPE_BY_ID;
+
+/**
+ * How far every dot of `g` is from its curve, in units of the curve's own
+ * size: the distance to the nearest sample taken within `slack` of the place
+ * along the curve where the dot is expected. The curve is sampled again here,
+ * the way the shape samples it: `fn(t)`, t in [0, turns · 2π].
+ */
+function distanceToCurve(g, fn, M, turns, slack) {
+  const pts = [];
+  const len = [0];
+  for (let j = 0; j <= M; j++) {
+    const [x, y] = fn((j / M) * Math.PI * 2 * turns);
+    pts.push([x, y]);
+    if (j) len.push(len[j - 1] + Math.hypot(x - pts[j - 1][0], y - pts[j - 1][1]));
+  }
+  const xs = pts.map((q) => q[0]);
+  const ys = pts.map((q) => q[1]);
+  const mx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const my = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const extent = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  const n = g.xs.length;
+  return Array.from(g.xs, (x, i) => {
+    const u = (x - g.cx) / g.scale;
+    const v = (g.ys[i] - g.cy) / g.scale;
+    const want = (i + 0.5) / n;
+    let best = Infinity;
+    for (let j = 0; j <= M; j++) {
+      if (Math.abs(len[j] / len[M] - want) > slack) continue;
+      best = Math.min(best, Math.hypot(pts[j][0] - mx - u, pts[j][1] - my - v));
+    }
+    return best / extent;
+  });
+}
+
+const CURVES = {
+  star: {
+    fn: (t) => {
+      const u = (t / (Math.PI * 2)) * 10;
+      const k = Math.min(9, Math.floor(u));
+      const f = u - k;
+      const corner = (c) => {
+        const a = -Math.PI / 2 + (c * Math.PI) / 5;
+        const r = c % 2 ? 0.42 : 1;
+        return [r * Math.cos(a), r * Math.sin(a)];
+      };
+      const p = corner(k);
+      const q = corner((k + 1) % 10);
+      return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
+    },
+    M: 400,
+    turns: 1,
+    slack: 0.003,
+  },
+  infinity: {
+    fn: (t) => {
+      const d = 1 + Math.sin(t + Math.PI / 4) ** 2;
+      return [Math.cos(t + Math.PI / 4) / d, (Math.sin(t + Math.PI / 4) * Math.cos(t + Math.PI / 4)) / d];
+    },
+    M: 720,
+    turns: 1,
+    slack: 0.004,
+  },
+  butterfly: {
+    fn: (t) => {
+      const r = Math.exp(Math.cos(t)) - 2 * Math.cos(4 * t);
+      return [r * Math.sin(t), -r * Math.cos(t)];
+    },
+    // sampled four times finer than the shape does it
+    M: 5760,
+    turns: 1,
+    slack: 0.003,
+  },
+  lissajous: {
+    fn: (t) => [Math.cos(3 * (t + Math.PI / 12)), Math.sin(2 * (t + Math.PI / 12))],
+    M: 1440,
+    turns: 1,
+    slack: 0.004,
+  },
+};
+
+test('the star, the infinity sign, the butterfly and the Lissajous curve lay their dots evenly along a closed curve', () => {
+  for (const shape of [star, infinity, butterfly, lissajous]) {
+    const { fn, M, turns, slack } = CURVES[shape.id];
+    for (const n of [1, 2, 5, 16, 64, 300]) {
+      const g = geometryFor(shape, n, 800, 600);
+      // every dot stays in the circle the shape is spun in
+      for (let i = 0; i < n; i++) {
+        assert.ok(Math.hypot(g.xs[i] - g.cx, g.ys[i] - g.cy) <= 276, `${shape.id} n=${n}: dot ${i}`);
+      }
+      // every dot lies on the curve, each one half a step further along than the one before
+      const away = distanceToCurve(g, fn, M, turns, slack);
+      for (let i = 0; i < n; i++) {
+        assert.ok(away[i] < 0.01, `${shape.id} n=${n}: dot ${i} is ${away[i]} of the curve's size away from where it belongs`);
+        for (let j = 0; j < i; j++) {
+          assert.ok(Math.hypot(g.xs[i] - g.xs[j], g.ys[i] - g.ys[j]) > 1e-6, `${shape.id} n=${n}: dots ${i} and ${j} share a place`);
+        }
+      }
+    }
+  }
+  // the star really has five points: going round it, the dots move outwards five times and inwards five times
+  const g = geometryFor('star', 50, 800, 600);
+  const far = Array.from(g.xs, (x, i) => Math.hypot(x - g.cx, g.ys[i] - g.cy));
+  const widest = Math.max(...far);
+  const narrowest = Math.min(...far);
+  assert.ok(widest > 0.8 * 276 && narrowest < 0.5 * widest, `outer ${widest}, inner ${narrowest}`);
+  const tips = far.filter((r, i) => r > far[(i + far.length - 1) % far.length] && r >= far[(i + 1) % far.length]).length;
+  const hollows = far.filter((r, i) => r < far[(i + far.length - 1) % far.length] && r <= far[(i + 1) % far.length]).length;
+  assert.equal(tips, 5, 'five points');
+  assert.equal(hollows, 5, 'five hollows');
+  // the infinity sign is twice as wide as it is high, the Lissajous curve fills its square
+  const inf = geometryFor('infinity', 64, 800, 600);
+  const width = Math.max(...inf.xs) - Math.min(...inf.xs);
+  const height = Math.max(...inf.ys) - Math.min(...inf.ys);
+  assert.ok(width > 2.5 * height, `infinity: ${width} × ${height}`);
+  const lis = geometryFor('lissajous', 64, 800, 600);
+  assert.ok(Math.abs(Math.max(...lis.xs) - Math.min(...lis.xs) - (Math.max(...lis.ys) - Math.min(...lis.ys))) < 1, 'lissajous is as wide as it is high');
+});
+
+test('the snowflake puts six dots in every ring, each ring further out', () => {
+  const n = 20;
+  const g = geometryFor('snowflake', n, 800, 600);
+  assert.equal(g.perArm, 4);
+  const ctx = mockContext();
+  snowflake.draw(ctx, g, scene(n, { done: new Uint8Array(n).fill(1) }));
+  const dots = ctx.calls.filter((c) => c.op === 'arc').map((c) => c.args);
+  assert.equal(dots.length, n);
+  for (let i = 0; i < n; i++) {
+    const ring = Math.floor(i / 6);
+    const a = -Math.PI / 2 + ((i % 6) * Math.PI) / 3;
+    const r = g.r0 + (ring + 0.5) * g.step;
+    assert.ok(Math.abs(dots[i][0] - (g.cx + r * Math.cos(a))) < 1e-6, `dot ${i} x`);
+    assert.ok(Math.abs(dots[i][1] - (g.cy + r * Math.sin(a))) < 1e-6, `dot ${i} y`);
+    if (i >= 6) assert.ok(Math.hypot(dots[i][0] - g.cx, dots[i][1] - g.cy) > Math.hypot(dots[i - 6][0] - g.cx, dots[i - 6][1] - g.cy), `ring of dot ${i}`);
+  }
+  // highlighted dots at the usual size do not touch each other
+  const big = mockContext();
+  const s = scene(n);
+  s.hiMask.fill(1);
+  snowflake.draw(big, g, s);
+  const spots = big.calls.filter((c) => c.op === 'arc').map((c) => c.args);
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const d = Math.hypot(spots[i][0] - spots[j][0], spots[i][1] - spots[j][1]);
+      assert.ok(d >= spots[i][2] + spots[j][2] - 1e-6, `dots ${i} and ${j} are ${d} apart`);
+    }
+  }
+  // and the largest ones (Size 200 %, highlighted) stay in the box
+  const huge = mockContext();
+  const t = scene(n, { k: 2 });
+  t.hiMask.fill(1);
+  snowflake.draw(huge, g, t);
+  for (const c of huge.calls.filter((q) => q.op === 'arc')) {
+    assert.ok(Math.hypot(c.args[0] - g.cx, c.args[1] - g.cy) + c.args[2] <= 300, 'dot stays in the box');
+  }
+  // Spin turns the whole snowflake
+  const turned = mockContext();
+  snowflake.draw(turned, g, scene(n, { angle: Math.PI / 6, done: new Uint8Array(n).fill(1) }));
+  const first = turned.calls.find((c) => c.op === 'arc').args;
+  assert.ok(Math.abs(first[0] - (g.cx + (g.r0 + 0.5 * g.step) * Math.cos(-Math.PI / 3))) < 1e-6, 'the first dot has moved');
+});
+
+test('the donut draws a ring of segments whose outer radius grows with the value', () => {
+  for (const n of [1, 6, 24, 64]) {
+    const g = geometryFor('donut', n, 800, 600);
+    const s = scene(n);
+    const ctx = mockContext();
+    donut.draw(ctx, g, scene(n, { done: new Uint8Array(n).fill(1) }));
+    const arcs = ctx.calls.filter((c) => c.op === 'arc').map((c) => c.args);
+    assert.equal(ctx.calls.filter((c) => c.op === 'fill').length, n, `n=${n}: one filled segment per element`);
+    assert.equal(arcs.length, 2 * n, `n=${n}: an inner and an outer edge`);
+    assert.ok(g.r0 >= 0.25 * g.R, 'the hole takes a quarter of the radius');
+    for (let i = 0; i < n; i++) {
+      const inner = arcs[2 * i];
+      const outer = arcs[2 * i + 1];
+      assert.ok(Math.abs(inner[2] - g.r0) < 1e-9, `n=${n}: segment ${i} starts at the edge of the hole`);
+      assert.ok(Math.abs(outer[2] - (g.r0 + ((g.R - g.r0) * s.values[i]) / n)) < 1e-6, `n=${n}: segment ${i} reaches its value`);
+      assert.ok(inner[4] - inner[3] > 0 && inner[4] - inner[3] <= g.step, 'the inner edge runs forwards, no wider than its slot');
+      assert.ok(outer[4] - outer[3] < 0 && outer[3] - outer[4] <= g.step, 'the outer edge runs back and closes the segment');
+      assert.ok(Math.abs(inner[3] - outer[4]) < 1e-9 && Math.abs(inner[4] - outer[3]) < 1e-9, 'both edges span the same angle');
+      assert.ok(outer[2] <= 300, `n=${n}: segment ${i} stays in the box`);
+    }
+  }
+  // a highlighted segment uses the highlight colour, Size narrows the segments
+  const g = geometryFor('donut', 12, 800, 600);
+  const s = scene(12);
+  s.hiMask[3] = 1;
+  const ctx = mockContext();
+  donut.draw(ctx, g, s);
+  const fills = ctx.calls.filter((c) => c.op === 'fill');
+  assert.equal(fills[3].fill, s.hiColor);
+  const narrow = mockContext();
+  donut.draw(narrow, g, scene(12, { k: 0.5 }));
+  const sweep = (c) => c.calls.filter((q) => q.op === 'arc').map((q) => Math.abs(q.args[4] - q.args[3]));
+  assert.ok(sweep(narrow)[0] < sweep(ctx)[0], 'a smaller Size leaves more room between the segments');
+  assert.ok(sweep(narrow)[0] > 0.2 * g.step, 'but they never vanish');
+});
+
+test('the wave and the DNA strand run from left to right', () => {
+  for (const shape of [wave, helix]) {
+    for (const n of [1, 2, 9, 64, 300]) {
+      const g = geometryFor(shape, n, 800, 600);
+      for (let i = 0; i < n; i++) {
+        if (i) assert.ok(g.xs[i] > g.xs[i - 1], `${shape.id} n=${n}: dot ${i} is to the right of dot ${i - 1}`);
+        assert.ok(Math.abs(g.ys[i] - 300) <= g.A + 1e-9, `${shape.id} n=${n}: dot ${i} is within the amplitude`);
+        assert.ok(g.A + 2.31 * g.dot + 1 <= 300, `${shape.id} n=${n}: the largest dot stays in the box`);
+      }
+    }
+  }
+  // the wave is one sine
+  const w = geometryFor('wave', 64, 800, 600);
+  const ctx = mockContext();
+  wave.draw(ctx, w, scene(64, { done: new Uint8Array(64).fill(1) }));
+  const dots = ctx.calls.filter((c) => c.op === 'arc').map((c) => c.args);
+  for (let i = 0; i < 64; i++) {
+    const t = (i + 0.5) / 64;
+    assert.ok(Math.abs(dots[i][1] - (300 - w.A * Math.sin(2 * Math.PI * w.turns * t))) < 1e-6, `dot ${i}`);
+  }
+  assert.ok(Math.max(...dots.map((d) => d[1])) - Math.min(...dots.map((d) => d[1])) > 0.9 * 2 * w.A, 'the wave uses the height');
+  // the DNA has two strands: neighbours are on opposite sides of the middle line
+  const h = geometryFor('helix', 64, 800, 600);
+  const dna = mockContext();
+  helix.draw(dna, h, scene(64, { done: new Uint8Array(64).fill(1) }));
+  const spots = dna.calls.filter((c) => c.op === 'arc').map((c) => c.args);
+  for (let i = 0; i < 64; i++) {
+    // every other element belongs to the other strand
+    const t = (i + 0.5) / 64;
+    const y = 300 + (i % 2 ? -1 : 1) * h.A * Math.cos(2 * Math.PI * h.turns * t);
+    assert.ok(Math.abs(spots[i][1] - y) < 1e-6, `dot ${i} of the DNA`);
+  }
+  assert.ok(h.turns >= 2, 'the strands cross a few times');
+  const above = spots.filter((d) => d[1] > 300).length;
+  assert.ok(above >= 20 && above <= 44, `${above} dots above the middle line`);
+});
+
+test('the Hilbert curve walks through neighbouring cells', () => {
+  const one = geometryFor('hilbert', 1, 800, 600);
+  assert.equal(one.order, 0);
+  assert.ok(Math.abs(one.xs[0] - 400) < 1e-9 && Math.abs(one.ys[0] - 300) < 1e-9, 'a single dot in the middle');
+  for (const n of [4, 5, 16, 17, 64, 300]) {
+    const g = geometryFor('hilbert', n, 800, 600);
+    assert.equal(g.size * g.size >= n && g.size * g.size < 4 * n, true, `n=${n}: the grid is just big enough`);
+    const cells = new Set();
+    for (let i = 0; i < n; i++) {
+      const gx = Math.floor((g.xs[i] - (400 - g.cell * g.size / 2)) / g.cell);
+      const gy = Math.floor((g.ys[i] - (300 - g.cell * g.size / 2)) / g.cell);
+      assert.ok(Math.abs(g.xs[i] - (400 - (g.cell * g.size) / 2 + (gx + 0.5) * g.cell)) < 1e-6, 'in the middle of its cell');
+      assert.ok(Math.abs(g.ys[i] - (300 - (g.cell * g.size) / 2 + (gy + 0.5) * g.cell)) < 1e-6, 'in the middle of its cell');
+      cells.add(`${gx},${gy}`);
+      if (i) {
+        const dx = Math.abs(g.xs[i] - g.xs[i - 1]);
+        const dy = Math.abs(g.ys[i] - g.ys[i - 1]);
+        assert.ok(Math.abs(dx + dy - g.cell) < 1e-6, `n=${n}: dots ${i - 1} and ${i} are one cell apart`);
+      }
+    }
+    assert.equal(cells.size, n, 'every cell is used once');
+  }
+  // Spin does not turn the curve: it would leave the box
+  const g = geometryFor('hilbert', 16, 800, 600);
+  const still = mockContext();
+  hilbert.draw(still, g, scene(16, { angle: 1.3, done: new Uint8Array(16).fill(1) }));
+  const turned = mockContext();
+  hilbert.draw(turned, g, scene(16, { done: new Uint8Array(16).fill(1) }));
+  assert.deepEqual(
+    still.calls.filter((c) => c.op === 'arc').map((c) => c.args),
+    turned.calls.filter((c) => c.op === 'arc').map((c) => c.args),
+  );
+});
+
+test('the hourglass is wide at both ends and narrow in the middle', () => {
+  for (const n of [1, 2, 3, 5, 8, 12, 30, 64, 300]) {
+    const g = geometryFor('hourglass', n, 800, 600);
+    assert.equal(g.counts.reduce((a, b) => a + b, 0), n, `n=${n}: every element has a dot`);
+    assert.equal(g.counts.length, g.rows);
+    assert.ok(g.counts.every((c) => c >= 1), `n=${n}: no empty row`);
+    if (g.rows >= 3) {
+      assert.equal(g.counts[0], g.counts[g.rows - 1], `n=${n}: the top and the bottom are alike`);
+      assert.ok(g.counts[0] >= g.counts[1] && g.counts[0] > g.counts[g.rows >> 1], `n=${n}: the ends are wider than the middle`);
+      for (let j = 1; j <= (g.rows - 1) / 2; j++) assert.ok(g.counts[j] <= g.counts[j - 1], `n=${n}: the rows narrow towards the middle`);
+      for (let j = 1; j < g.rows - j; j++) assert.equal(g.counts[j], g.counts[g.rows - 1 - j], `n=${n}: both halves are alike`);
+    }
+    // rows are centred, dots one cell apart, rows one below the other
+    let i = 0;
+    for (let j = 0; j < g.rows; j++) {
+      for (let q = 0; q < g.counts[j]; q++, i++) {
+        assert.ok(Math.abs(g.xs[i] - (400 + (q - (g.counts[j] - 1) / 2) * g.cell)) < 1e-9, `n=${n}: dot ${i}`);
+        assert.ok(Math.abs(g.ys[i] - (g.ys[0] + j * g.cell * 0.9)) < 1e-9, `n=${n}: dot ${i}`);
+      }
+    }
+    assert.ok(g.xs.every((x) => x - g.cell / 2 >= 18 - 1e-9 && x + g.cell / 2 <= 782 + 1e-9), `n=${n}: inside the box`);
+  }
+  assert.deepEqual(geometryFor('hourglass', 64, 800, 600).counts, [11, 9, 6, 4, 4, 4, 6, 9, 11]);
+  assert.deepEqual(geometryFor('hourglass', 1, 800, 600).counts, [1]);
+});

@@ -63,6 +63,8 @@ const RIVAL_PREFERENCE = [
   'heap',
   'insertion',
   'shell',
+  'quick3',
+  'dualpivot',
   'bubble',
   'quick',
   'selection',
@@ -73,6 +75,15 @@ const RIVAL_PREFERENCE = [
   'radix',
   'counting',
   'bucket',
+  'bottomup',
+  'natural',
+  'ciura',
+  'pratt',
+  'binaryinsertion',
+  'bingo',
+  'pigeonhole',
+  'msdradix',
+  'shear',
 ];
 
 /** An algorithm that none of the racers in `taken` uses yet. */

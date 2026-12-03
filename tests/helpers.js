@@ -52,6 +52,7 @@ export function mockContext({ roundRect = false, filter = false } = {}) {
         stroke: state.strokeStyle,
         alpha: state.globalAlpha,
         font: state.font,
+        lw: state.lineWidth,
       });
     };
   const stack = [];
@@ -126,6 +127,9 @@ export function mockAudioContext({ state = 'running', panner = true, compressor 
     exponentialRampToValueAtTime(value, time) {
       this.events.push(['exp', value, time]);
     },
+    linearRampToValueAtTime(value, time) {
+      this.events.push(['lin', value, time]);
+    },
   });
   const ctx = {
     state,
@@ -171,10 +175,46 @@ export function mockAudioContext({ state = 'running', panner = true, compressor 
   };
   Object.assign(ctx, {
     createMediaStreamDestination: () => ({ kind: 'stream', stream: { id: 'audio-stream' } }),
+    createBufferSource: () => {
+      const node = make('source');
+      node.buffer = null;
+      node.playbackRate = param();
+      return node;
+    },
+    // decodes whatever it is given: a buffer of zeros, or the error when `fail` is set
+    decodeAudioData: (bytes, onOk, onFail) => {
+      const buffer = mockAudioBuffer(bytes && bytes.byteLength ? bytes.byteLength / 4000 : 0.5);
+      const promise = ctx.decodeFail ? Promise.reject(new Error('cannot decode')) : Promise.resolve(buffer);
+      if (onOk) promise.then(onOk, onFail);
+      return promise;
+    },
   });
   if (compressor) ctx.createDynamicsCompressor = () => make('comp');
   if (panner) ctx.createStereoPanner = () => make('pan');
   return ctx;
+}
+
+/**
+ * An AudioBuffer-like object. `fill` is a function (channel, index) → sample;
+ * by default the first half of a one-second buffer is a full-scale sine.
+ */
+export function mockAudioBuffer(duration = 1, { channels = 1, sampleRate = 8000, fill = null } = {}) {
+  const length = Math.max(1, Math.round(duration * sampleRate));
+  const data = [];
+  for (let c = 0; c < channels; c++) {
+    const arr = new Float32Array(length);
+    for (let i = 0; i < length; i++) {
+      arr[i] = fill ? fill(c, i, length) : i < length / 2 ? Math.sin((i / length) * 4 * Math.PI) : 0;
+    }
+    data.push(arr);
+  }
+  return {
+    duration: length / sampleRate,
+    numberOfChannels: channels,
+    length,
+    sampleRate,
+    getChannelData: (c) => data[c],
+  };
 }
 
 /** In-memory `localStorage` stand-in. */
