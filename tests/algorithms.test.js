@@ -6,7 +6,18 @@ import {
   EV,
   Tracked,
   ORDERS,
+  SEEDED_ORDERS,
+  SEED_MAX,
+  LIST_MIN,
+  LIST_MAX,
   makeValues,
+  formatSeed,
+  parseSeed,
+  seededRandom,
+  countInversions,
+  parseList,
+  sanitizeList,
+  listToValues,
   countOps,
   pack,
   evType,
@@ -244,6 +255,118 @@ test('makeValues returns permutations', () => {
   assert.deepEqual(makeValues(5, 'mountain'), [1, 3, 5, 4, 2]);
   assert.deepEqual(makeValues(5, 'valley'), [4, 2, 1, 3, 5]);
   assert.deepEqual(makeValues(3, 'unknown-order'), [1, 2, 3]);
+});
+
+test('a seed is six digits and always gives the same layout', () => {
+  assert.equal(SEED_MAX, 999999);
+  assert.equal(formatSeed(0), '000000');
+  assert.equal(formatSeed(42), '000042');
+  assert.equal(formatSeed(999999), '999999');
+  assert.equal(parseSeed('42'), 42);
+  assert.equal(parseSeed('000042'), 42);
+  assert.equal(parseSeed(' 123456 '), 123456);
+  assert.equal(parseSeed('1234567'), 999999, 'too many digits are cut off');
+  assert.equal(parseSeed(17.6), 18);
+  assert.equal(parseSeed(-3), 0);
+  for (const junk of ['', 'abc', '12a', '1.5', '-1', null, undefined, true, {}, [], NaN, Infinity]) {
+    assert.equal(parseSeed(junk), null, String(junk));
+  }
+
+  // the generator stays in [0, 1) and repeats itself
+  const one = seededRandom(123456);
+  const two = seededRandom(123456);
+  for (let k = 0; k < 200; k++) {
+    const x = one();
+    assert.ok(x >= 0 && x < 1, `${x} is in [0, 1)`);
+    assert.equal(x, two());
+  }
+  assert.notEqual(seededRandom(1)(), seededRandom(2)());
+
+  // the same seed, the same layout — for every order that uses the generator
+  assert.deepEqual(SEEDED_ORDERS, ['shuffle', 'nearly']);
+  for (const order of SEEDED_ORDERS) {
+    assert.deepEqual(makeValues(64, order, seededRandom(4242)), makeValues(64, order, seededRandom(4242)), order);
+    assert.notDeepEqual(makeValues(64, order, seededRandom(4242)), makeValues(64, order, seededRandom(4243)), order);
+    assert.deepEqual(makeValues(64, order, seededRandom(0)), makeValues(64, order, seededRandom(0)), `${order} with seed 0`);
+  }
+  // … and it is still a permutation
+  for (const seed of [0, 1, 123456, 999999]) {
+    const values = makeValues(100, 'shuffle', seededRandom(seed));
+    assert.deepEqual(multiset(values), Array.from({ length: 100 }, (_, i) => i + 1));
+  }
+  // different seeds really give different layouts
+  const firsts = new Set(Array.from({ length: 64 }, (_, i) => makeValues(16, 'shuffle', seededRandom(i))[0]));
+  assert.ok(firsts.size > 8, `${firsts.size} different first elements`);
+  // the other orders do not depend on the generator at all
+  for (const order of ORDERS.filter((o) => !SEEDED_ORDERS.includes(o))) {
+    assert.deepEqual(makeValues(20, order, seededRandom(1)), makeValues(20, order, seededRandom(2)), order);
+  }
+});
+
+test('countInversions counts the pairs that are out of order', () => {
+  assert.equal(countInversions([]), 0);
+  assert.equal(countInversions([5]), 0);
+  assert.equal(countInversions([1, 2, 3, 4]), 0);
+  assert.equal(countInversions([4, 3, 2, 1]), 6);
+  assert.equal(countInversions([2, 1, 3]), 1);
+  assert.equal(countInversions([3, 1, 2]), 2);
+  assert.equal(countInversions([2, 2, 1]), 2, 'equal elements are in order');
+  assert.equal(countInversions([1, 1, 1]), 0);
+
+  const n = 64;
+  const most = (n * (n - 1)) / 2;
+  for (const order of ORDERS) {
+    const inv = countInversions(makeValues(n, order, rng(5)));
+    assert.ok(inv >= 0 && inv <= most, order);
+    if (order === 'sorted') assert.equal(inv, 0);
+    if (order === 'reversed') assert.equal(inv, most);
+  }
+  // turning a permutation around turns the count upside down
+  const values = makeValues(40, 'shuffle', rng(9));
+  assert.equal(countInversions(values.slice().reverse()), (40 * 39) / 2 - countInversions(values));
+  // two neighbours that are out of order: swapping them lowers the count by one
+  const i = values.findIndex((v, k) => k > 0 && values[k - 1] > v);
+  const swapped = values.slice();
+  [swapped[i - 1], swapped[i]] = [swapped[i], swapped[i - 1]];
+  assert.equal(countInversions(swapped), countInversions(values) - 1);
+});
+
+test('a list of your own: reading it, checking it and ranking it', () => {
+  assert.equal(LIST_MIN, 4);
+  assert.equal(LIST_MAX, 256);
+  assert.deepEqual(parseList('5, 3 9;1\n7'), { ok: true, values: [5, 3, 9, 1, 7] });
+  assert.deepEqual(parseList('  1.5,-2 , +3 , 4e0  '), { ok: true, values: [1.5, -2, 3, 4] });
+  assert.deepEqual(parseList('.5, 1., 2, -3.'), { ok: true, values: [0.5, 1, 2, -3] });
+  assert.deepEqual(parseList(''), { ok: false, error: 'empty' });
+  assert.deepEqual(parseList('   '), { ok: false, error: 'empty' });
+  assert.deepEqual(parseList(null), { ok: false, error: 'empty' });
+  assert.deepEqual(parseList('1, 2, x, 4'), { ok: false, error: 'number', token: 'x' });
+  assert.deepEqual(parseList('1, 2, 1e999, 4'), { ok: false, error: 'number', token: '1e999' });
+  assert.deepEqual(parseList('1, 2, 0x10, 4'), { ok: false, error: 'number', token: '0x10' });
+  assert.deepEqual(parseList('1,2,3'), { ok: false, error: 'count' });
+  assert.deepEqual(parseList(Array.from({ length: 257 }, (_, i) => i).join(',')), { ok: false, error: 'count' });
+  assert.equal(parseList(Array.from({ length: 256 }, (_, i) => i).join(',')).ok, true);
+  assert.deepEqual(parseList('5, 3, 5, 1'), { ok: false, error: 'same' });
+  assert.deepEqual(parseList('5, 3, 5.0, 1'), { ok: false, error: 'same' });
+  assert.deepEqual(parseList('5, -0, 0, 1'), { ok: false, error: 'same' });
+
+  assert.deepEqual(sanitizeList('1,2,3,4'), [1, 2, 3, 4]);
+  assert.deepEqual(sanitizeList([1, 2, 3, 4]), [1, 2, 3, 4]);
+  for (const junk of [
+    '', '1,2', 'junk', [1, 2], [1, 2, 2, 3], [1, '2', 3, 4], [1, null, 3, 4], Array.from({ length: 300 }, (_, i) => i),
+    42, null, undefined, {},
+  ]) {
+    assert.deepEqual(sanitizeList(junk), [], JSON.stringify(junk) ?? String(junk));
+  }
+  const src = [1, 2, 3, 4];
+  assert.notEqual(sanitizeList(src), src, 'always a copy');
+
+  // the array to sort: the numbers stay in place, each one becomes its rank
+  assert.deepEqual(listToValues([5, 3, 9, 1]), [3, 2, 4, 1]);
+  assert.deepEqual(listToValues([10, -2, 3.5, 0]), [4, 1, 3, 2]);
+  assert.deepEqual(listToValues([]), []);
+  const values = listToValues(makeValues(50, 'shuffle', rng(3)));
+  assert.deepEqual(multiset(values), Array.from({ length: 50 }, (_, i) => i + 1));
 });
 
 test('countOps matches a real run', () => {

@@ -118,9 +118,43 @@ test('the page shows all operations, lists up to nine racers and has a sound edi
   }
 });
 
+test('the Data tab has a shuffle seed, the inversions meter and a list of your own', () => {
+  for (const id of [
+    'seed',
+    'btn-seed-roll',
+    'seed-hint',
+    'seed-note',
+    'inversions',
+    'inversions-out',
+    'inversions-bar',
+    'btn-listen',
+    'own-list',
+    'own-list-error',
+    'list-note',
+    'btn-list-apply',
+    'btn-list-sample',
+    'btn-list-clear',
+    'photo-btn',
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`), id);
+  }
+  // six decimal digits, nothing else
+  assert.match(html, /id="seed"[^>]*maxlength="6"[^>]*pattern="\[0-9\]\{6\}"/);
+  assert.match(html, /id="seed"[^>]*data-i18n-aria="seed"/);
+  assert.match(html, /id="seed"[^>]*aria-describedby="seed-hint"/);
+  // the layout is built from the seed, and the list of your own replaces the generated array
+  assert.match(app, /makeValues\(n, S\.order, seededRandom\(S\.seed\)\)/);
+  assert.match(app, /function setSeed\(value, typing = false\)/);
+  assert.match(app, /function listenArray\(\)/);
+  assert.match(app, /function applyList\(\)/);
+  assert.match(app, /parseList\(\$\('#own-list'\)\.value\)/);
+  assert.match(app, /sound\.melody\(values, \{ step, maxNotes: MELODY_NOTES \}\)/);
+  assert.match(app, /for \(const node of \$\$\('\[data-i18n-aria\]'\)\)/);
+});
+
 test('every translated key used by the page or the script exists in both languages', () => {
   const keys = new Set();
-  for (const m of html.matchAll(/data-i18n(?:-title)?="([^"]+)"/g)) keys.add(m[1]);
+  for (const m of html.matchAll(/data-i18n(?:-title|-aria)?="([^"]+)"/g)) keys.add(m[1]);
   for (const m of app.matchAll(/\bt\('([A-Za-z0-9_]+)'/g)) keys.add(m[1]);
   assert.ok(keys.size > 50);
   for (const key of keys) {

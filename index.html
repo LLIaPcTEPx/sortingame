@@ -156,10 +156,41 @@
         <h3 data-i18n="order">Start order</h3>
         <div class="chips" id="orders"></div>
 
+        <h3 data-i18n="seed">Shuffle seed</h3>
+        <div class="seed">
+          <input id="seed" class="seed-input" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="6" pattern="[0-9]{6}" value="000000" data-i18n-aria="seed" aria-describedby="seed-hint">
+          <button id="btn-seed-roll" class="btn small" type="button" data-i18n-title="seedRoll">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8.2" cy="8.2" r="1.3" fill="currentColor"/><circle cx="15.8" cy="8.2" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="8.2" cy="15.8" r="1.3" fill="currentColor"/><circle cx="15.8" cy="15.8" r="1.3" fill="currentColor"/></svg>
+          </button>
+        </div>
+        <p class="hint" id="seed-hint" data-i18n="seedHint"></p>
+        <p class="hint warn" id="seed-note" hidden></p>
+
+        <div class="meter" id="inversions" data-i18n-title="inversionsHint">
+          <span class="meter-name" data-i18n="inversions">Inversions</span>
+          <span class="meter-value" id="inversions-out">0 · 0%</span>
+          <span class="meter-bar"><i id="inversions-bar"></i></span>
+        </div>
+        <div class="row">
+          <button id="btn-listen" class="btn small" type="button" data-i18n="listen">Compare by ear</button>
+        </div>
+        <p class="hint" data-i18n="listenHint"></p>
+
+        <h3 data-i18n="ownList">Your numbers</h3>
+        <p class="hint" data-i18n="ownListHint"></p>
+        <textarea id="own-list" class="own-list" rows="3" spellcheck="false" autocomplete="off"></textarea>
+        <p class="hint warn" id="own-list-error" hidden></p>
+        <p class="hint" id="list-note" hidden></p>
+        <div class="row">
+          <button id="btn-list-apply" class="btn small" type="button" data-i18n="ownListApply">Sort these</button>
+          <button id="btn-list-sample" class="btn small" type="button" data-i18n="ownListSample">Example</button>
+          <button id="btn-list-clear" class="btn small" type="button" hidden data-i18n="ownListClear">Remove list</button>
+        </div>
+
         <h3 data-i18n="photo">Photo puzzle</h3>
         <p class="hint" data-i18n="photoHint"></p>
         <div class="row">
-          <label class="btn small">
+          <label class="btn small" id="photo-btn">
             <input id="photo-input" type="file" accept="image/*" hidden>
             <span data-i18n="photoLoad">Upload photo</span>
           </label>

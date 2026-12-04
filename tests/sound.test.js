@@ -628,6 +628,58 @@ test('the Sound tab can listen to the sound of your own', () => {
   assert.equal(asleep.notes, 0);
 });
 
+test('a melody plays an array in index order; long arrays are thinned out', () => {
+  const ctx = mockAudioContext();
+  const snd = new Sound(ctx);
+  const end = snd.melody([3, 2, 1], { step: 0.1 });
+  assert.equal(snd.notes, 3, 'one note per element');
+  assert.equal(end, 0.2, 'the last note starts 0.2 s from now');
+  const first = mains(ctx);
+  assert.deepEqual(first.map((o) => o.startAt), [0, 0.1, 0.2]);
+  assert.ok(first[0].frequency.value > first[1].frequency.value, 'the first element is the highest');
+  assert.ok(first[1].frequency.value > first[2].frequency.value);
+
+  // it sounds with the switch off and can wait for its turn
+  snd.enabled = false;
+  const before = snd.notes;
+  assert.equal(snd.melody([1, 2], { step: 0.05, delay: 2 }), 2.05);
+  assert.equal(snd.notes, before + 2);
+  assert.deepEqual(mains(ctx).slice(before).map((o) => o.startAt), [2, 2.05]);
+
+  // the voice of your own follows its own pitch
+  const own = new Sound(mockAudioContext(), { synth: { wave: 'square', scale: 'none' } });
+  own.setVoice('custom');
+  own.melody([3, 2, 1], { step: 0.1 });
+  const mine = mains(own.ctx);
+  assert.equal(mine.length, 3);
+  assert.ok(mine.every((o) => o.type === 'square'));
+  assert.ok(Math.abs(mine[0].frequency.value / mine[2].frequency.value - 2 ** 3.2) < 1e-6, 'three octaves and a bit');
+
+  // long notes do not pile up: the gap grows with their length
+  const slow = new Sound(mockAudioContext(), { synth: { wave: 'sine', dur: 1 } });
+  slow.setVoice('custom');
+  assert.equal(slow.melody([1, 2, 3], { step: 0.001 }), 0.1);
+
+  // a long array is thinned out to at most maxNotes notes
+  const long = Array.from({ length: 1000 }, (_, i) => i + 1);
+  const many = new Sound(mockAudioContext());
+  many.melody(long, { step: 0.01, maxNotes: 100 });
+  assert.equal(many.notes, 100);
+  const all = new Sound(mockAudioContext());
+  all.melody(long, { step: 0.001, maxNotes: 5000 });
+  assert.equal(all.notes, 1000);
+
+  // nothing to play
+  const notes = snd.notes;
+  assert.equal(snd.melody([]), 0);
+  assert.equal(snd.melody('nope'), 0);
+  assert.equal(snd.melody(null), 0);
+  assert.equal(snd.notes, notes);
+  const asleep = new Sound(mockAudioContext({ state: 'suspended' }));
+  assert.equal(asleep.melody([1, 2, 3]), 0);
+  assert.equal(asleep.notes, 0);
+});
+
 test('the mixer remembers the voice and the settings it was given', () => {
   const snd = new Sound(mockAudioContext(), { synth: { wave: 'square' } });
   assert.equal(snd.custom, false);

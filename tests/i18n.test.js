@@ -24,6 +24,15 @@ test('names for every starting order and every category', () => {
   }
 });
 
+test('every mistake a list of your own can be refused with has its text', () => {
+  for (const error of ['empty', 'number', 'count', 'same']) {
+    for (const lang of LANGS) assert.ok(STRINGS[lang][`listError_${error}`], `${lang}: listError_${error}`);
+  }
+  assert.equal(makeT('ru')('listError_number', { token: 'x' }), 'Не удалось прочитать число «x»');
+  assert.equal(makeT('en')('listError_number', { token: 'x' }), 'Could not read the number “x”');
+  assert.equal(makeT('en')('listActive', { n: 12 }), 'Your numbers are in use: 12 values.');
+});
+
 test('placeholders are the same in both languages', () => {
   const placeholders = (s) =>
     [...s.matchAll(/\{(\w+)\}/g)]

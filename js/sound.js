@@ -1124,6 +1124,31 @@ export class Sound {
     return this.playFinish(0, 1, true);
   }
 
+  /**
+   * Play the values of an array one after another, in index order, whatever
+   * the sound switch says. Long arrays are thinned out, so a melody never has
+   * more than `maxNotes` notes.
+   *
+   * @param {number[]} values
+   * @param {{step?: number, delay?: number, maxNotes?: number}} [opts]
+   *   `step`: seconds between two notes, `delay`: seconds before the first one
+   * @returns {number} seconds from now until the last note has started (0 when nothing was played)
+   */
+  melody(values, opts = {}) {
+    if (this.ctx.state !== 'running' || !Array.isArray(values) || !values.length) return 0;
+    const n = values.length;
+    const maxNotes = Math.max(1, Math.floor(opts.maxNotes ?? 128));
+    const stride = Math.ceil(n / maxNotes);
+    const count = Math.ceil(n / stride);
+    const def = this.voiceDef();
+    // long notes overlap less, so that a dozen of them at most sound together
+    const step = Math.max(opts.step ?? 0.06, def.dur * 0.05);
+    const delay = Math.max(0, opts.delay ?? 0);
+    const freq = this.custom ? (v) => synthFreq(this.synth, v, n) : (v) => valueToFreq(v, n);
+    for (let k = 0; k < count; k++) this.tone(def, freq(values[k * stride]), 0.6, delay + k * step, true);
+    return delay + (count - 1) * step;
+  }
+
   /** Play one note with the selected voice. `level` is 0..1, `delay` in seconds. */
   note(freq, level, delay = 0) {
     this.tone(this.voiceDef(), freq, level, delay);

@@ -6,7 +6,7 @@
  * @module state
  */
 
-import { ALGORITHMS, ALG_BY_ID, ORDERS } from './algorithms.js';
+import { ALGORITHMS, ALG_BY_ID, ORDERS, formatSeed, parseSeed, sanitizeList } from './algorithms.js';
 import { GRADIENT_BY_ID, CUSTOM_ID, DEFAULT_CUSTOM, normalizeStops, parseStops, serializeStops } from './gradients.js';
 import { SHAPE_BY_ID, GLYPH_BY_ID, DEFAULT_GLYPH } from './shapes.js';
 import { BACKGROUND_BY_ID } from './renderer.js';
@@ -35,6 +35,8 @@ export const DEFAULTS = Object.freeze({
   glyph: DEFAULT_GLYPH,
   order: 'shuffle',
   n: 64,
+  seed: 0,
+  list: Object.freeze([]),
   gradient: 'rainbow',
   custom: DEFAULT_CUSTOM,
   bg: 'midnight',
@@ -129,6 +131,8 @@ export function sanitize(raw) {
     glyph: pick(r.glyph, (v) => !!GLYPH_BY_ID[v], DEFAULTS.glyph),
     order: pick(r.order, (v) => ORDERS.includes(v), DEFAULTS.order),
     n: toInt(r.n, LIMITS.n, DEFAULTS.n),
+    seed: parseSeed(r.seed) ?? DEFAULTS.seed,
+    list: sanitizeList(r.list),
     gradient: pick(r.gradient, (v) => v === CUSTOM_ID || !!GRADIENT_BY_ID[v], DEFAULTS.gradient),
     custom: { stops: custom, reverse: toBool(r.custom && r.custom.reverse, false) },
     bg: pick(r.bg, (v) => !!BACKGROUND_BY_ID[v], DEFAULTS.bg),
@@ -181,6 +185,8 @@ export function toQuery(state) {
   set('glyph', s.glyph, DEFAULTS.glyph);
   set('order', s.order, DEFAULTS.order);
   set('n', s.n, DEFAULTS.n);
+  set('seed', formatSeed(s.seed), formatSeed(DEFAULTS.seed));
+  if (s.list.length) q.set('list', s.list.join(','));
   set('grad', s.gradient, DEFAULTS.gradient);
   if (s.gradient === CUSTOM_ID) {
     q.set('cg', serializeStops(s.custom.stops));
@@ -224,6 +230,8 @@ export function fromQuery(search, base = DEFAULTS) {
   str('voice', 'voice');
   str('lang', 'lang');
   if (q.has('n')) raw.n = Number(q.get('n'));
+  if (q.has('seed')) raw.seed = q.get('seed');
+  if (q.has('list')) raw.list = q.get('list');
   if (q.has('glow')) raw.glow = Number(q.get('glow'));
   if (q.has('size')) raw.size = Number(q.get('size'));
   if (q.has('spin')) raw.spin = Number(q.get('spin'));
@@ -260,6 +268,15 @@ export function loadState(storage, search) {
     stored = {};
   }
   return fromQuery(search, sanitize({ ...DEFAULTS, ...stored }));
+}
+
+/** Whether anything was saved before (a first visit gets a random layout). */
+export function hasSavedState(storage) {
+  try {
+    return !!(storage && storage.getItem(STORAGE_KEY));
+  } catch {
+    return false;
+  }
 }
 
 /** Persist the settings (never throws, e.g. in private mode). */

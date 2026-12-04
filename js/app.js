@@ -10,7 +10,15 @@ import {
   ALG_BY_ID,
   CATEGORIES,
   ORDERS,
+  SEEDED_ORDERS,
+  SEED_MAX,
   makeValues,
+  formatSeed,
+  parseSeed,
+  seededRandom,
+  countInversions,
+  parseList,
+  listToValues,
   getAlgorithm,
   countOps,
   evI,
@@ -58,7 +66,7 @@ import {
 } from './renderer.js';
 import { makeT, initialLang, orderName, localName } from './i18n.js';
 import { placeClass, placeColor, placeKey } from './places.js';
-import { LIMITS, DURATIONS, MAX_RACERS, toQuery, loadState, saveState, pickRacer, nextRival } from './state.js';
+import { LIMITS, DURATIONS, MAX_RACERS, toQuery, loadState, saveState, hasSavedState, pickRacer, nextRival } from './state.js';
 import {
   VideoRecorder,
   VIDEO_WIDTH,
@@ -77,6 +85,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const nowMs = () => performance.now();
+/** A seed of six digits, picked at random. */
+const randomSeed = () => Math.floor(Math.random() * (SEED_MAX + 1));
 
 function safeStorage() {
   try {
@@ -300,7 +310,10 @@ const GLYPH_ICONS = {
 /* state                                                               */
 /* ------------------------------------------------------------------ */
 
-const S = loadState(safeStorage(), location.search);
+const storage = safeStorage();
+const S = loadState(storage, location.search);
+// a first visit starts with a random layout; its seed (Data tab) makes it repeatable
+if (!hasSavedState(storage) && !new URLSearchParams(location.search).has('seed')) S.seed = randomSeed();
 // English until the visitor picks another language (the RU/EN button or ?lang=ru)
 let lang = initialLang(S.lang);
 let t = makeT(lang);
@@ -371,7 +384,7 @@ function racerIds() {
 
 /** Array size after the per-algorithm caps. */
 function effectiveN() {
-  let n = S.n;
+  let n = S.list.length || S.n;
   for (const id of racerIds()) {
     const cap = getAlgorithm(id).cap;
     if (cap) n = Math.min(n, cap);
@@ -382,6 +395,12 @@ function effectiveN() {
     n = side * side;
   }
   return n;
+}
+
+/** The array every racer starts with: a list of your own, or the order the seed gives. */
+function initialValues(n) {
+  if (S.list.length) return listToValues(S.list.slice(0, n));
+  return makeValues(n, S.order, seededRandom(S.seed));
 }
 
 function save() {
@@ -787,7 +806,7 @@ function layoutCanvases() {
 
 function resetRuns() {
   const n = effectiveN();
-  const values = makeValues(n, S.order);
+  const values = initialValues(n);
   for (const r of racers) {
     r.run = new Run(r.algId, values);
     r.hiMask = new Uint8Array(n);
@@ -808,6 +827,7 @@ function resetRuns() {
   updateCapHint();
   updateSliderOutputs();
   updateHud(true);
+  renderData(values);
   if (autoplay) start();
   else updatePlayButton();
 }
@@ -827,7 +847,7 @@ function updateStageHead() {
 function updateCapHint() {
   const n = effectiveN();
   const hint = $('#cap-hint');
-  hint.hidden = n >= S.n;
+  hint.hidden = n >= (S.list.length || S.n);
   hint.textContent = photoSource ? t('photoSquare', { n }) : t('capped', { n });
 }
 
@@ -885,6 +905,149 @@ function updateSliderOutputs() {
 
 function updateRivalButton() {
   $('#btn-add-rival').hidden = !S.battle || S.rivals.length >= LIMITS.maxRivals;
+}
+
+/* ------------------------------------------------------------------ */
+/* the Data tab: seed, inversions, a list of your own                  */
+/* ------------------------------------------------------------------ */
+
+/** The most notes one part of "compare by ear" plays. */
+const MELODY_NOTES = 128;
+let listenTimer = 0;
+
+/** The Data tab follows the array every racer got. */
+function renderData(values) {
+  renderInversions(values);
+  renderSeed();
+  lockDataControls();
+}
+
+/** How far the layout is from being sorted: the share of pairs that are out of order. */
+function renderInversions(values) {
+  const n = values.length;
+  const most = (n * (n - 1)) / 2;
+  const count = most ? countInversions(values) : 0;
+  const share = most ? count / most : 0;
+  $('#inversions-out').textContent = `${formatInt(count)} · ${Math.round(share * 100)}%`;
+  $('#inversions-bar').style.width = `${(share * 100).toFixed(1)}%`;
+}
+
+function renderSeed() {
+  const field = $('#seed');
+  // while the seed is being typed the field keeps what was typed: it is padded when it loses the focus
+  if (document.activeElement !== field) field.value = formatSeed(S.seed);
+  const note = $('#seed-note');
+  note.hidden = S.list.length > 0 || SEEDED_ORDERS.includes(S.order);
+  note.textContent = t('seedUnused', { order: orderName(S.order, lang) });
+}
+
+/**
+ * A new seed for the layout. The seed only means something for the random
+ * orders: any other order makes way for the shuffle.
+ *
+ * @param {string|number} value
+ * @param {boolean} [typing] the seed is still being typed: leave the field alone
+ */
+function setSeed(value, typing = false) {
+  const seed = parseSeed(value);
+  if (seed === null) return;
+  const order = SEEDED_ORDERS.includes(S.order) ? S.order : 'shuffle';
+  const changed = seed !== S.seed || order !== S.order;
+  S.seed = seed;
+  S.order = order;
+  if (!typing) $('#seed').value = formatSeed(seed);
+  if (!changed) return;
+  renderOrders();
+  resetRuns();
+  save();
+}
+
+/** A list of your own takes the place of the count, the order and the seed. */
+function lockDataControls() {
+  const locked = S.list.length > 0;
+  $('#count').disabled = locked;
+  $('#seed').disabled = locked;
+  $('#btn-seed-roll').disabled = locked;
+  $('#photo-input').disabled = locked;
+  $('#photo-btn').classList.toggle('disabled', locked);
+  for (const chip of $$('#orders .chip, #quick-counts .chip')) chip.disabled = locked;
+  const note = $('#list-note');
+  note.hidden = !locked;
+  note.textContent = t('listActive', { n: S.list.length });
+}
+
+/** The list of your own, as it is written in the text box. */
+function renderList() {
+  $('#own-list').value = S.list.join(', ');
+  $('#own-list-error').hidden = true;
+  $('#btn-list-clear').hidden = !S.list.length;
+}
+
+function applyList() {
+  const parsed = parseList($('#own-list').value);
+  const error = $('#own-list-error');
+  error.hidden = parsed.ok;
+  if (!parsed.ok) {
+    error.textContent = t(`listError_${parsed.error}`, { token: parsed.token });
+    return;
+  }
+  if (photoSource) clearPhoto(false);
+  S.list = parsed.values;
+  renderList();
+  resetRuns();
+  save();
+}
+
+/** Sixteen different numbers below 100, in no particular order. */
+function sampleList() {
+  const pool = Array.from({ length: 99 }, (_, i) => i + 1);
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  $('#own-list').value = pool.slice(0, 16).join(', ');
+  applyList();
+}
+
+function clearList() {
+  S.list = [];
+  renderList();
+  resetRuns();
+  save();
+}
+
+/** Seconds one part of "compare by ear" lasts. */
+const listenSeconds = (n) => clamp(n * 0.05, 1, 4);
+
+/** Hear the layout as it is now, then the same array sorted. */
+async function listenArray() {
+  const run = racers[0] && racers[0].run;
+  if (!run || run.n < 2) return;
+  if (!ensureAudio()) {
+    toast(t('soundUnsupported'));
+    return;
+  }
+  // the sort would play over it
+  if (playing) stop();
+  try {
+    await audio.resume();
+  } catch {
+    /* the browser wants a user gesture first */
+  }
+  updateSoundButton();
+  const values = run.values.slice();
+  const sorted = values.slice().sort((x, y) => x - y);
+  const step = listenSeconds(values.length) / Math.min(values.length, MELODY_NOTES);
+  const first = sound.melody(values, { step, maxNotes: MELODY_NOTES });
+  const last = sound.melody(sorted, { step, delay: first + 0.4, maxNotes: MELODY_NOTES });
+  if (!(last > 0)) {
+    toast(t('soundUnsupported'));
+    return;
+  }
+  const button = $('#btn-listen');
+  button.classList.add('active');
+  clearTimeout(listenTimer);
+  listenTimer = setTimeout(() => button.classList.remove('active'), last * 1000);
 }
 
 /* ------------------------------------------------------------------ */
@@ -989,6 +1152,15 @@ function restart() {
 
 function shuffle() {
   S.order = 'shuffle';
+  S.seed = randomSeed();
+  if (S.list.length) {
+    // a list of your own keeps its numbers and gets another order
+    for (let i = S.list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [S.list[i], S.list[j]] = [S.list[j], S.list[i]];
+    }
+    renderList();
+  }
   renderOrders();
   resetRuns();
   save();
@@ -1611,13 +1783,13 @@ function loadPhoto(file) {
   img.src = url;
 }
 
-function clearPhoto() {
+function clearPhoto(rebuild = true) {
   photoSource = null;
   photo = null;
   colorsDirty = true;
   $('#btn-photo-clear').hidden = true;
   // the count goes back from the rounded square to the slider value
-  resetRuns();
+  if (rebuild) resetRuns();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1760,7 +1932,8 @@ function drawVideoFrame(v, elapsed) {
   ctx.font = `700 30px ${FONT}`;
   ctx.globalAlpha = 0.6;
   ctx.textBaseline = 'bottom';
-  ctx.fillText('sortingame', 60, H - 40);
+  // the seed makes a recording repeatable
+  ctx.fillText(`sortingame${v.seedText}`, 60, H - 40);
   ctx.textAlign = 'right';
   ctx.fillText(formatTime(elapsed), W - 60, H - 40);
   ctx.restore();
@@ -1776,7 +1949,7 @@ function plannedSeconds(total) {
 /** The array every racer gets, and how many operations each of them needs for it. */
 function measureRuns() {
   const n = effectiveN();
-  const values = makeValues(n, S.order);
+  const values = initialValues(n);
   const totals = racerIds().map((id) => countOps(getAlgorithm(id).fn, values, 3_000_000).ops);
   return { n, values, totals };
 }
@@ -1787,6 +1960,11 @@ function finishTail(count) {
   const file = sampleRecords.finish;
   const seconds = file && file.duration ? Math.min(file.duration, SAMPLE_LIMITS.finishSeconds) : 0;
   return Math.max(FINISH_TAIL, finishSeconds(S.synth, count), seconds);
+}
+
+/** The seed as the footer of a video shows it (empty when the layout does not depend on it). */
+function videoSeedText() {
+  return !S.list.length && SEEDED_ORDERS.includes(S.order) ? `  ·  ${t('seedShort')} ${formatSeed(S.seed)}` : '';
 }
 
 /** Operations per second that make the slowest racer fill the length of the video. */
@@ -1882,6 +2060,7 @@ function startRecording() {
     n,
     css: makeColors(stops(), n, S.gradient === CUSTOM_ID && S.custom.reverse, photo),
     bg: getBackground(S.bg),
+    seedText: videoSeedText(),
     // operations per second: the automatic pace, or the one set by hand
     rate0,
     tail: finishTail(runs.length),
@@ -2029,6 +2208,8 @@ function applyLang() {
     node.title = t(node.dataset.i18nTitle);
     node.setAttribute('aria-label', t(node.dataset.i18nTitle));
   }
+  for (const node of $$('[data-i18n-aria]')) node.setAttribute('aria-label', t(node.dataset.i18nAria));
+  $('#own-list').placeholder = t('ownListPlaceholder');
   renderAlgorithms();
   renderShapes();
   renderGlyphs();
@@ -2037,6 +2218,8 @@ function applyLang() {
   renderBackgrounds();
   renderOrders();
   renderQuickCounts();
+  renderSeed();
+  lockDataControls();
   renderVoices();
   renderPresets();
   renderSynth();
@@ -2137,7 +2320,10 @@ function bind() {
   $('#orders').addEventListener('click', (e) => {
     const button = e.target.closest('[data-order]');
     if (!button) return;
-    S.order = button.dataset.order;
+    const order = button.dataset.order;
+    // picking a random order again gives another layout
+    if (order === S.order && SEEDED_ORDERS.includes(order)) S.seed = randomSeed();
+    S.order = order;
     renderOrders();
     resetRuns();
     save();
@@ -2147,6 +2333,32 @@ function bind() {
     if (!button) return;
     setCount(Number(button.dataset.n));
   });
+
+  // the seed: digits only, six of them, the arrows step it
+  const seedField = $('#seed');
+  seedField.addEventListener('input', () => {
+    const digits = seedField.value.replace(/\D/g, '').slice(0, 6);
+    if (seedField.value !== digits) seedField.value = digits;
+    if (digits) setSeed(digits, true);
+  });
+  seedField.addEventListener('blur', () => {
+    seedField.value = formatSeed(S.seed);
+  });
+  seedField.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      setSeed(S.seed + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1));
+    } else if (e.key === 'Enter') {
+      seedField.blur();
+    }
+  });
+  $('#btn-seed-roll').addEventListener('click', () => setSeed(randomSeed()));
+  $('#btn-listen').addEventListener('click', listenArray);
+
+  // a list of numbers of your own
+  $('#btn-list-apply').addEventListener('click', applyList);
+  $('#btn-list-sample').addEventListener('click', sampleList);
+  $('#btn-list-clear').addEventListener('click', clearList);
   $('#voices').addEventListener('click', (e) => {
     const button = e.target.closest('[data-voice]');
     if (!button) return;
@@ -2238,7 +2450,7 @@ function bind() {
     e.target.value = '';
     if (file) loadPhoto(file);
   });
-  $('#btn-photo-clear').addEventListener('click', clearPhoto);
+  $('#btn-photo-clear').addEventListener('click', () => clearPhoto());
 
   // a sound of your own: the voice, every operation, the jingle
   for (const [id, key, toValue, outId, format] of SYNTH_FIELDS) {
@@ -2418,6 +2630,7 @@ function init() {
   $('#labels').checked = S.labels;
   $('#video-speed').value = String(S.speed);
 
+  renderList();
   applyLang();
   buildRacers();
   bind();

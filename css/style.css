@@ -1058,9 +1058,19 @@ input[type="color"] {
   color: var(--accent-2);
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn.disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.btn.disabled {
+  pointer-events: none;
+}
+
+.btn.active {
+  border-color: var(--accent-2);
+  color: var(--accent-2);
 }
 
 .bg-grid {
@@ -1136,6 +1146,91 @@ input[type="color"] {
 
 .video-frame {
   margin-top: 10px;
+}
+
+/* the Data tab: seed, inversions, a list of your own ------------------ */
+
+.seed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.seed-input {
+  width: 136px;
+  height: 38px;
+  /* the wide letter-spacing leaves a gap on the right: even it out */
+  padding: 0 8px 0 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 11px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: 700 20px var(--mono);
+  letter-spacing: 0.16em;
+}
+
+.seed-input:focus-visible,
+.own-list:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 1px;
+}
+
+.seed-input:disabled,
+.chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.meter {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 2px;
+  font-size: 13px;
+}
+
+.meter-name {
+  color: var(--muted);
+}
+
+.meter-value {
+  font: 600 13px var(--mono);
+  white-space: nowrap;
+}
+
+.meter-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.meter-bar i {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--grad);
+  transition: width 0.2s;
+}
+
+.own-list {
+  display: block;
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 11px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: 500 13px var(--mono);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.own-list::placeholder {
+  color: #5d6a8f;
 }
 
 /* a sound of your own ------------------------------------------------ */

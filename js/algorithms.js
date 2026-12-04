@@ -2067,6 +2067,114 @@ export function makeValues(n, order = 'shuffle', rnd = Math.random) {
   return values;
 }
 
+/** The starting orders that depend on the random generator, and so on the seed. */
+export const SEEDED_ORDERS = ['shuffle', 'nearly'];
+
+/** A seed is six decimal digits: 0 … 999999. */
+export const SEED_MAX = 999999;
+
+/** A seed as the six digits it is written with: 42 → `000042`. */
+export const formatSeed = (seed) => String(seed).padStart(6, '0');
+
+/**
+ * Read a seed: `42` and `"000042"` both give 42, `"1234567"` gives 999999,
+ * anything that is not a number gives `null`.
+ */
+export function parseSeed(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? Math.min(SEED_MAX, Math.max(0, Math.round(value))) : null;
+  }
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (!/^\d+$/.test(text)) return null;
+  return Math.min(SEED_MAX, Number(text));
+}
+
+/**
+ * Deterministic generator of numbers in [0, 1) for a seed (mulberry32): the
+ * same seed always gives the same sequence, and so the same layout.
+ */
+export function seededRandom(seed) {
+  let a = (Number(seed) || 0) >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Number of pairs that are out of order — how far an array is from being
+ * sorted: 0 for a sorted one, n(n−1)/2 for a reversed one.
+ */
+export function countInversions(values) {
+  let count = 0;
+  for (let i = 0; i < values.length; i++) {
+    for (let j = i + 1; j < values.length; j++) if (values[i] > values[j]) count++;
+  }
+  return count;
+}
+
+/* a list of numbers of your own -------------------------------------- */
+
+/** A list of your own holds between 4 and 256 different numbers. */
+export const LIST_MIN = 4;
+export const LIST_MAX = 256;
+
+const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
+ * Read a list of numbers written the way people write them: separated by
+ * commas, spaces, semicolons or line breaks.
+ *
+ * @param {string} text
+ * @returns {{ok: true, values: number[]} | {ok: false, error: 'empty'|'number'|'count'|'same', token?: string}}
+ */
+export function parseList(text) {
+  const tokens = String(text ?? '')
+    .split(/[\s,;]+/)
+    .filter(Boolean);
+  if (!tokens.length) return { ok: false, error: 'empty' };
+  const values = [];
+  for (const token of tokens) {
+    const v = NUMBER.test(token) ? Number(token) : NaN;
+    if (!Number.isFinite(v)) return { ok: false, error: 'number', token };
+    values.push(v);
+  }
+  if (values.length < LIST_MIN || values.length > LIST_MAX) return { ok: false, error: 'count' };
+  if (new Set(values).size !== values.length) return { ok: false, error: 'same' };
+  return { ok: true, values };
+}
+
+/** A valid list out of anything; a list that is not valid gives an empty one. */
+export function sanitizeList(raw) {
+  let values = null;
+  if (Array.isArray(raw)) values = raw;
+  else if (typeof raw === 'string') {
+    const parsed = parseList(raw);
+    values = parsed.ok ? parsed.values : null;
+  }
+  if (!values || !values.every((v) => typeof v === 'number' && Number.isFinite(v))) return [];
+  if (values.length < LIST_MIN || values.length > LIST_MAX) return [];
+  return new Set(values).size === values.length ? values.slice() : [];
+}
+
+/**
+ * The array to sort for a list of your own: the numbers in the order they
+ * were written, each replaced by its rank (1 is the smallest), so that the
+ * shapes, the colours and the sounds work on any numbers.
+ */
+export function listToValues(list) {
+  const order = list.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const values = new Array(list.length);
+  order.forEach(([, i], rank) => {
+    values[i] = rank + 1;
+  });
+  return values;
+}
+
 /**
  * Run an algorithm to completion on a copy of `values` and count operations.
  * @returns {{ops: number, done: boolean, comparisons: number, writes: number, reads: number}}

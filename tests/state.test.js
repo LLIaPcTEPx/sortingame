@@ -12,6 +12,7 @@ import {
   fromQuery,
   loadState,
   saveState,
+  hasSavedState,
   nextRival,
   pickRacer,
 } from '../js/state.js';
@@ -71,6 +72,8 @@ test('sanitize replaces unknown ids and clamps numbers', () => {
     rivals: 'x',
     videoDur: 7,
     lang: 'de',
+    seed: 'abc',
+    list: '1,2',
   });
   assert.equal(s.alg, 'quick');
   assert.equal(s.shape, 'wheel');
@@ -92,6 +95,8 @@ test('sanitize replaces unknown ids and clamps numbers', () => {
   assert.deepEqual(s.rivals, ['merge']);
   assert.equal(s.videoDur, 10);
   assert.equal(s.lang, null);
+  assert.equal(s.seed, 0);
+  assert.deepEqual(s.list, []);
 
   assert.equal(sanitize({ glyph: 'triangle' }).glyph, 'triangle');
   assert.equal(sanitize({ glyph: 42 }).glyph, 'circle');
@@ -223,6 +228,8 @@ test('a share link survives a round trip', () => {
     { battle: true, rivals: ['heap', 'bubble', 'radix'] },
     { battle: true, rivals: ['bogo'], n: 8, speed: 0 },
     { battle: true, rivals: ['merge', 'heap', 'insertion', 'shell', 'bubble', 'selection', 'comb', 'cocktail'] },
+    { seed: 123456, order: 'nearly', n: 300 },
+    { list: [5, 3, 9, 1], n: 64 },
     {
       voice: 'custom',
       synth: {
@@ -278,6 +285,58 @@ test('fromQuery ignores junk and layers on top of the base settings', () => {
     assert.deepEqual(fromQuery(`?synth=${broken}`, mine).synth, mine.synth, broken);
   }
   assert.deepEqual(fromQuery('?synth=%7B%22wave%22%3A%22triangle%22%7D', mine).synth.wave, 'triangle');
+});
+
+test('the seed and a list of your own are kept, shared and restored', () => {
+  assert.equal(DEFAULTS.seed, 0);
+  assert.deepEqual(DEFAULTS.list, []);
+  assert.equal(sanitize({ seed: '000042' }).seed, 42);
+  assert.equal(sanitize({ seed: 42 }).seed, 42);
+  assert.equal(sanitize({ seed: 1234567 }).seed, 999999);
+  assert.equal(sanitize({ seed: -1 }).seed, 0);
+  assert.equal(sanitize({ seed: 17.6 }).seed, 18);
+  for (const junk of ['abc', '', null, undefined, true, {}, [], NaN]) {
+    assert.equal(sanitize({ seed: junk }).seed, 0, String(junk));
+  }
+  assert.deepEqual(sanitize({ list: '5, 3, 9, 1' }).list, [5, 3, 9, 1]);
+  assert.deepEqual(sanitize({ list: [5, 3, 9, 1] }).list, [5, 3, 9, 1]);
+  assert.deepEqual(sanitize({ list: '1,2' }).list, []);
+  assert.deepEqual(sanitize({ list: [5, 3, 9, 1] }).list, sanitize({ list: [5, 3, 9, 1] }).list);
+
+  // the link
+  assert.equal(toQuery({ seed: 0 }), '');
+  assert.equal(toQuery({ seed: 42 }), 'seed=000042');
+  assert.equal(toQuery({ seed: 123456 }), 'seed=123456');
+  assert.equal(toQuery({ list: [5, 3, 9, 1] }), 'list=5%2C3%2C9%2C1');
+  const q = new URLSearchParams(toQuery({ seed: 7, list: [1, 2, 3, 4], n: 16 }));
+  assert.deepEqual([...q.keys()].sort(), ['list', 'n', 'seed']);
+  assert.equal(q.get('seed'), '000007');
+  assert.equal(fromQuery('?seed=7').seed, 7);
+  assert.equal(fromQuery('?seed=abc').seed, 0);
+  assert.deepEqual(fromQuery('?seed=000007&list=1,2,3,4').list, [1, 2, 3, 4]);
+  assert.deepEqual(fromQuery('?list=1,2').list, []);
+  // a link that says nothing about them keeps the settings it is laid on
+  assert.equal(fromQuery('?n=8', { seed: 99, list: [1, 2, 3, 4] }).seed, 99);
+  assert.deepEqual(fromQuery('?n=8', { seed: 99, list: [1, 2, 3, 4] }).list, [1, 2, 3, 4]);
+
+  // saved settings
+  const storage = mockStorage();
+  assert.equal(hasSavedState(storage), false);
+  saveState(storage, { seed: 4242, list: [9, 8, 7, 6] });
+  assert.equal(hasSavedState(storage), true);
+  assert.equal(loadState(storage, '').seed, 4242);
+  assert.deepEqual(loadState(storage, '').list, [9, 8, 7, 6]);
+  assert.equal(loadState(storage, '?seed=1&list=1,2,3,4').seed, 1);
+  assert.deepEqual(loadState(storage, '?seed=1&list=1,2,3,4').list, [1, 2, 3, 4]);
+  assert.equal(hasSavedState(null), false);
+  assert.equal(
+    hasSavedState({
+      getItem() {
+        throw new Error('denied');
+      },
+    }),
+    false,
+  );
 });
 
 test('loadState merges saved settings, then the link', () => {
