@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>sortingame — sorting algorithms you can hear</title>
+  <meta name="description" content="Sorting algorithms you can hear: 50 algorithms, 25 shapes, 13 voices, your own sounds, 10 gradients and a custom gradient. Everything is free, no subscription.">
+  <meta name="theme-color" content="#090c15">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0d16'/%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' x2='1'%3E%3Cstop offset='0' stop-color='%237c5cff'/%3E%3Cstop offset='1' stop-color='%2322d3ee'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M7 24V16M13 24V9M19 24v-6M25 24V12' stroke='url(%23g)' stroke-width='3' stroke-linecap='round' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./" aria-label="sortingame">sorting<span>ame</span></a>
+    <p class="tagline" data-i18n="tagline">Sorting algorithms you can hear. Everything is free, no subscription.</p>
+    <div class="top-actions">
+      <button id="btn-sound" class="pill sound" type="button" aria-pressed="false">
+        <span class="ico" id="sound-ico"></span><span id="sound-label">Tap for sound</span>
+      </button>
+      <button id="btn-share" class="pill" type="button">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span data-i18n="share">Share link</span>
+      </button>
+      <button id="btn-lang" class="pill lang" type="button" data-i18n="langButton" data-i18n-title="langTitle">RU</button>
+    </div>
+  </header>
+
+  <p id="module-hint" class="module-hint" hidden>
+    The site is built from JavaScript modules, so it has to be opened through a local server:
+    run “npm start” and go to http://localhost:8080
+  </p>
+
+  <main class="layout">
+    <aside class="panel algos" id="panel-algos">
+      <h2 data-i18n="algos">Algorithms</h2>
+      <div id="alg-groups"></div>
+    </aside>
+
+    <section class="stage" id="stage">
+      <div class="mode-bar" id="mode-bar" role="group" data-i18n-title="modeLabel">
+        <button class="mode-btn active" type="button" data-mode="solo" aria-pressed="true" data-i18n="modeSolo">One algorithm</button>
+        <button class="mode-btn" type="button" data-mode="battle" aria-pressed="false" data-i18n="modeBattle">Battle</button>
+      </div>
+
+      <div class="stage-head" id="stage-head">
+        <div class="stage-title">
+          <h1 id="alg-title">Quick</h1>
+          <p id="alg-desc"></p>
+        </div>
+        <div class="alg-meta">
+          <span class="badge own" id="alg-own" hidden data-i18n="ownBadge">original</span>
+          <span class="badge" id="alg-complexity">n log n</span>
+        </div>
+      </div>
+
+      <div class="racers solo" id="racers" data-count="1"></div>
+
+      <div class="transport">
+        <div class="t-buttons">
+          <button id="btn-restart" class="icon-btn" type="button" data-i18n-title="restart" aria-label="Restart">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2.6v14H6zM20 5.5v13L10 12z" fill="currentColor"/></svg>
+          </button>
+          <button id="btn-play" class="icon-btn primary" type="button" data-i18n-title="play" aria-label="Play">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
+          </button>
+          <button id="btn-step" class="icon-btn" type="button" data-i18n-title="step" aria-label="Single step">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5H18v14h-2.6zM4 5.5v13L14 12z" fill="currentColor"/></svg>
+          </button>
+          <button id="btn-shuffle" class="icon-btn" type="button" data-i18n-title="shuffle" aria-label="Shuffle">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c4.5 0 6 10 10.5 10H21M3 17h3.5c1.6 0 2.8-1.3 3.8-3M21 7h-4c-1.6 0-2.8 1.3-3.8 3M18.5 4.5 21 7l-2.5 2.5M18.5 14.5 21 17l-2.5 2.5"/></svg>
+          </button>
+        </div>
+        <label class="slider speed">
+          <span class="slider-name" data-i18n="speed">Speed</span>
+          <input id="speed" type="range" min="0" max="100" step="1" value="40">
+          <output id="speed-out">100 ops/s</output>
+        </label>
+      </div>
+
+      <p class="stats-title" data-i18n="allRacers">Total across all racers</p>
+      <div class="stats" id="stats">
+        <div class="stat"><span class="stat-v" id="st-comparisons">0</span><span class="stat-k" data-i18n="comparisons">Comparisons</span></div>
+        <div class="stat"><span class="stat-v" id="st-swaps">0</span><span class="stat-k" data-i18n="swaps">Swaps</span></div>
+        <div class="stat"><span class="stat-v" id="st-writes">0</span><span class="stat-k" data-i18n="writes">Writes</span></div>
+        <div class="stat"><span class="stat-v" id="st-reads">0</span><span class="stat-k" data-i18n="reads">Reads</span></div>
+        <div class="stat total"><span class="stat-v" id="st-ops">0</span><span class="stat-k" data-i18n="ops">Operations</span></div>
+        <div class="stat"><span class="stat-v" id="st-time">0.0 s</span><span class="stat-k" data-i18n="time">Time</span></div>
+      </div>
+      <p class="hint warn" id="cap-hint" hidden></p>
+    </section>
+
+    <aside class="panel custom" id="panel-custom">
+      <div class="tabs" role="tablist">
+        <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="look" data-i18n="tab_look">Look</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="data" data-i18n="tab_data">Data</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="battle" data-i18n="tab_battle">Battle</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="sound" data-i18n="tab_sound">Sound</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="video" data-i18n="tab_video">Video</button>
+      </div>
+
+      <section class="tab" id="tab-look" role="tabpanel">
+        <h3 data-i18n="shape">Shape</h3>
+        <div class="shape-grid" id="shapes"></div>
+
+        <h3 data-i18n="glyph">Element shape</h3>
+        <div class="glyph-grid" id="glyphs"></div>
+        <p class="hint" data-i18n="glyphHint"></p>
+
+        <h3 data-i18n="gradient">Gradient</h3>
+        <div class="grad-grid" id="gradients"></div>
+        <div class="custom-grad" id="custom-grad" hidden>
+          <div class="grad-preview" id="grad-preview"></div>
+          <div class="stops" id="stops"></div>
+          <div class="row">
+            <button id="btn-add-stop" class="btn small" type="button" data-i18n="addStop">Add colour</button>
+            <button id="btn-reverse" class="btn small" type="button" aria-pressed="false" data-i18n="reverse">Reverse</button>
+            <button id="btn-random" class="btn small" type="button" data-i18n="random">Random</button>
+          </div>
+          <p class="hint" data-i18n="customHint"></p>
+        </div>
+
+        <h3 data-i18n="background">Background</h3>
+        <div class="bg-grid" id="backgrounds"></div>
+
+        <label class="slider">
+          <span class="slider-name" data-i18n="glow">Glow</span>
+          <input id="glow" type="range" min="0" max="100" step="1" value="45">
+          <output id="glow-out">45%</output>
+        </label>
+        <label class="slider">
+          <span class="slider-name" data-i18n="size">Size</span>
+          <input id="size" type="range" min="20" max="200" step="5" value="100">
+          <output id="size-out">100%</output>
+        </label>
+        <label class="slider">
+          <span class="slider-name" data-i18n="spin">Spin</span>
+          <input id="spin" type="range" min="0" max="100" step="1" value="0">
+          <output id="spin-out">0%</output>
+        </label>
+        <p class="hint" data-i18n="spinHint"></p>
+        <label class="check">
+          <input id="labels" type="checkbox">
+          <span data-i18n="labels">Labels on canvas</span>
+        </label>
+      </section>
+
+      <section class="tab" id="tab-data" role="tabpanel" hidden>
+        <h3 data-i18n="count">Elements</h3>
+        <label class="slider">
+          <span class="slider-name">n</span>
+          <input id="count" type="range" min="0" max="1000" step="1" value="333">
+          <output id="count-out">64</output>
+        </label>
+        <div class="chips" id="quick-counts"></div>
+
+        <h3 data-i18n="order">Start order</h3>
+        <div class="chips" id="orders"></div>
+
+        <h3 data-i18n="seed">Shuffle seed</h3>
+        <div class="seed">
+          <input id="seed" class="seed-input" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="6" pattern="[0-9]{6}" value="000000" data-i18n-aria="seed" aria-describedby="seed-hint">
+          <button id="btn-seed-roll" class="btn small" type="button" data-i18n-title="seedRoll">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8.2" cy="8.2" r="1.3" fill="currentColor"/><circle cx="15.8" cy="8.2" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="8.2" cy="15.8" r="1.3" fill="currentColor"/><circle cx="15.8" cy="15.8" r="1.3" fill="currentColor"/></svg>
+          </button>
+        </div>
+        <p class="hint" id="seed-hint" data-i18n="seedHint"></p>
+        <p class="hint warn" id="seed-note" hidden></p>
+
+        <div class="meter" id="inversions" data-i18n-title="inversionsHint">
+          <span class="meter-name" data-i18n="inversions">Inversions</span>
+          <span class="meter-value" id="inversions-out">0 · 0%</span>
+          <span class="meter-bar"><i id="inversions-bar"></i></span>
+        </div>
+        <div class="row">
+          <button id="btn-listen" class="btn small" type="button" data-i18n="listen">Compare by ear</button>
+        </div>
+        <p class="hint" data-i18n="listenHint"></p>
+
+        <h3 data-i18n="ownList">Your numbers</h3>
+        <p class="hint" data-i18n="ownListHint"></p>
+        <textarea id="own-list" class="own-list" rows="3" spellcheck="false" autocomplete="off"></textarea>
+        <p class="hint warn" id="own-list-error" hidden></p>
+        <p class="hint" id="list-note" hidden></p>
+        <div class="row">
+          <button id="btn-list-apply" class="btn small" type="button" data-i18n="ownListApply">Sort these</button>
+          <button id="btn-list-sample" class="btn small" type="button" data-i18n="ownListSample">Example</button>
+          <button id="btn-list-clear" class="btn small" type="button" hidden data-i18n="ownListClear">Remove list</button>
+        </div>
+
+        <h3 data-i18n="photo">Photo puzzle</h3>
+        <p class="hint" data-i18n="photoHint"></p>
+        <div class="row">
+          <label class="btn small" id="photo-btn">
+            <input id="photo-input" type="file" accept="image/*" hidden>
+            <span data-i18n="photoLoad">Upload photo</span>
+          </label>
+          <button id="btn-photo-clear" class="btn small" type="button" hidden data-i18n="photoClear">Remove photo</button>
+        </div>
+      </section>
+
+      <section class="tab" id="tab-battle" role="tabpanel" hidden>
+        <h3 data-i18n="battle">Algorithm battle</h3>
+        <p class="hint" data-i18n="battleHint"></p>
+        <div class="duel" id="duel">
+          <div class="duel-row">
+            <span class="racer-num">1</span>
+            <select id="duel-a" class="racer-alg" data-index="0" data-i18n-title="racer1"></select>
+            <button class="racer-remove" type="button" data-remove="0" data-i18n-title="removeRival" aria-label="Remove racer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+          </div>
+          <div class="duel-row">
+            <span class="racer-num">2</span>
+            <select id="duel-b" class="racer-alg" data-index="1" data-i18n-title="racer2"></select>
+            <button id="btn-swap" class="btn small" type="button" data-i18n="swap">Swap</button>
+            <button class="racer-remove" type="button" data-remove="1" data-i18n-title="removeRival" aria-label="Remove racer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+          </div>
+          <!-- racers 3…9 are added here -->
+          <div class="duel-more" id="duel-more"></div>
+        </div>
+        <p class="hint" data-i18n="battlePick"></p>
+        <div class="row">
+          <button id="btn-add-rival" class="btn small" type="button" data-i18n="addRival">Add rival</button>
+          <span class="duel-count" id="racer-count"></span>
+        </div>
+
+        <h3 data-i18n="shape">Shape</h3>
+        <div class="shape-grid" id="shapes-battle"></div>
+        <h3 data-i18n="gradient">Gradient</h3>
+        <div class="grad-grid" id="gradients-battle"></div>
+        <h3 data-i18n="background">Background</h3>
+        <div class="bg-grid" id="backgrounds-battle"></div>
+        <p class="hint" data-i18n="battleLookHint"></p>
+      </section>
+
+      <section class="tab" id="tab-sound" role="tabpanel" hidden>
+        <label class="check">
+          <input id="sound-toggle" type="checkbox">
+          <span data-i18n="soundToggle">Sound</span>
+        </label>
+        <h3 data-i18n="voice">Voice</h3>
+        <div class="chips" id="voices"></div>
+        <label class="slider">
+          <span class="slider-name" data-i18n="volume">Volume</span>
+          <input id="volume" type="range" min="0" max="100" step="1" value="70">
+          <output id="volume-out">70%</output>
+        </label>
+        <p class="hint" data-i18n="soundHint"></p>
+
+        <h3 data-i18n="ownFiles">Your audio files</h3>
+        <p class="hint" data-i18n="ownFilesHint"></p>
+        <label class="check">
+          <input id="sample-follow" type="checkbox" checked>
+          <span data-i18n="sampleFollow">The pitch follows the value of the element</span>
+        </label>
+        <div class="samples" id="samples"></div>
+        <p class="hint warn" id="samples-note" data-i18n="sampleMemory" hidden></p>
+
+        <h3 data-i18n="ownSound">Your sound</h3>
+        <p class="hint" data-i18n="ownSoundHint"></p>
+        <h4 data-i18n="presets">Presets</h4>
+        <div class="chips" id="synth-presets"></div>
+        <p class="hint" data-i18n="presetsHint"></p>
+
+        <h4 data-i18n="synthOps">Operations</h4>
+        <div class="synth">
+          <label class="field">
+            <span data-i18n="wave">Wave</span>
+            <select id="synth-wave">
+              <option value="sine" data-i18n="wave_sine">Sine</option>
+              <option value="triangle" data-i18n="wave_triangle">Triangle</option>
+              <option value="square" data-i18n="wave_square">Square</option>
+              <option value="sawtooth" data-i18n="wave_sawtooth">Sawtooth</option>
+            </select>
+          </label>
+          <label class="field">
+            <span data-i18n="scale">Scale</span>
+            <select id="synth-scale">
+              <option value="auto" data-i18n="scale_auto">Auto</option>
+              <option value="penta" data-i18n="scale_penta">Pentatonic</option>
+              <option value="major" data-i18n="scale_major">Major</option>
+              <option value="chromatic" data-i18n="scale_chromatic">Chromatic</option>
+              <option value="none" data-i18n="scale_none">None</option>
+            </select>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="octave">Octave</span>
+            <input id="synth-octave" type="range" min="0" max="100" step="1" value="30">
+            <output id="synth-octave-out">30%</output>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="attack">Attack</span>
+            <input id="synth-attack" type="range" min="1" max="80" step="1" value="4">
+            <output id="synth-attack-out">4 ms</output>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="length">Length</span>
+            <input id="synth-dur" type="range" min="30" max="1200" step="10" value="170">
+            <output id="synth-dur-out">170 ms</output>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="lowNote">Lowest note</span>
+            <input id="synth-low" type="range" min="55" max="440" step="1" value="110">
+            <output id="synth-low-out">110 Hz</output>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="range">Range</span>
+            <input id="synth-range" type="range" min="10" max="40" step="1" value="32">
+            <output id="synth-range-out">3.2 oct</output>
+          </label>
+        </div>
+        <div class="ops" id="synth-ops"></div>
+        <div class="row">
+          <button id="btn-synth-ops" class="btn small" type="button" data-i18n="listenOps">▶ Listen to operations</button>
+        </div>
+
+        <h4 data-i18n="synthFinish">Finish</h4>
+        <label class="check">
+          <input id="synth-finish-on" type="checkbox">
+          <span data-i18n="ownFinish">Your own finish jingle</span>
+        </label>
+        <div class="jingle" id="jingle"></div>
+        <p class="hint" data-i18n="finishHint"></p>
+        <div class="synth">
+          <label class="field">
+            <span data-i18n="wave">Wave</span>
+            <select id="synth-finish-wave">
+              <option value="sine" data-i18n="wave_sine">Sine</option>
+              <option value="triangle" data-i18n="wave_triangle">Triangle</option>
+              <option value="square" data-i18n="wave_square">Square</option>
+              <option value="sawtooth" data-i18n="wave_sawtooth">Sawtooth</option>
+            </select>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="length">Length</span>
+            <input id="synth-finish-dur" type="range" min="150" max="2500" step="50" value="900">
+            <output id="synth-finish-dur-out">900 ms</output>
+          </label>
+          <label class="slider">
+            <span class="slider-name" data-i18n="tempo">Tempo</span>
+            <input id="synth-finish-gap" type="range" min="40" max="300" step="10" value="90">
+            <output id="synth-finish-gap-out">90 ms</output>
+          </label>
+        </div>
+        <div class="row">
+          <button id="btn-synth-finish" class="btn small" type="button" data-i18n="listenFinish">▶ Listen to the finish</button>
+          <button id="btn-synth-reset" class="btn small" type="button" data-i18n="resetSound">Reset sound</button>
+        </div>
+      </section>
+
+      <section class="tab" id="tab-video" role="tabpanel" hidden>
+        <h3 data-i18n="videoTitle">Record video</h3>
+        <p class="hint" data-i18n="videoHint"></p>
+        <h3 data-i18n="duration">Duration</h3>
+        <div class="chips" id="durations"></div>
+
+        <h3 data-i18n="videoSpeed">Recording speed</h3>
+        <div class="chips" id="pace">
+          <button class="chip active" type="button" data-pace="auto" data-i18n="paceAuto">Auto</button>
+          <button class="chip" type="button" data-pace="slower">÷2</button>
+          <button class="chip" type="button" data-pace="faster">×2</button>
+        </div>
+        <label class="slider">
+          <span class="slider-name" data-i18n="speed">Speed</span>
+          <input id="video-speed" type="range" min="0" max="100" step="1" value="40">
+          <output id="video-speed-out">Auto</output>
+        </label>
+        <p class="hint" data-i18n="videoSpeedHint"></p>
+
+        <div class="row">
+          <button id="btn-record" class="btn primary" type="button" data-i18n="record">Record</button>
+        </div>
+        <p class="hint" id="video-status"></p>
+        <div class="video-frame" id="video-frame">
+          <video id="video-preview" controls playsinline hidden></video>
+        </div>
+        <a id="video-download" class="btn" hidden download></a>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="foot">
+    <p data-i18n="footer">sortingame — every algorithm, shape, sound and gradient is unlocked and free.</p>
+    <p class="keys" data-i18n="shortcuts">Space — play/pause · R — restart · S — shuffle · → — step · M — sound</p>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    if (location.protocol === 'file:') {
+      document.addEventListener('DOMContentLoaded', function () {
+        var hint = document.getElementById('module-hint');
+        if (hint) hint.hidden = false;
+      });
+    }
+  </script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
